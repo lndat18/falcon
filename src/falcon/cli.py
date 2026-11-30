@@ -1,31 +1,36 @@
-"""CLI Typer: `falcon db migrate | sync [--loop] | web`."""
+"""CLI Typer: `falcon db migrate | mail folders|peek | sync | web`."""
 
+import imaplib
 import logging
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import cast
 
+import psycopg
 import typer
 import uvicorn
 from psycopg import Connection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
-from falcon.config import DatabaseConfig, ImapConfig, SyncConfig
-from falcon.email import ImapClient
-from falcon.tracking.repository import (
-    TrackingRepository,
-    apply_migrations,
-    make_dict_connection,
-)
-from falcon.tracking.sync import FolderSyncResult, run_sync
-from falcon.tracking.web.app import create_app
+from falcon.backend.config import DatabaseConfig, ImapConfig, SyncConfig
+from falcon.backend.ingestion.imap_client import ImapClient
+from falcon.backend.ingestion.parser import parse_email
+from falcon.backend.ingestion.repository import IngestionRepository
+from falcon.backend.ingestion.sync import FolderSyncResult, run_sync
+from falcon.backend.storage.connection import make_dict_connection
+from falcon.backend.storage.migrate import apply_migrations, pending_migrations
+from falcon.frontend.app import create_app
 
 logger = logging.getLogger("falcon")
 
-app = typer.Typer(help="Falcon: tracking email shipment.", no_args_is_help=True)
+app = typer.Typer(help="Falcon: gom email theo shipment và xem trên web.", no_args_is_help=True)
 db_app = typer.Typer(help="Lệnh cơ sở dữ liệu.", no_args_is_help=True)
+mail_app = typer.Typer(help="Kiểm tra hộp thư (chỉ đọc).", no_args_is_help=True)
 app.add_typer(db_app, name="db")
+app.add_typer(mail_app, name="mail")
 
 
 @app.callback()
@@ -33,19 +38,73 @@ def _configure_logging() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
 
+@contextmanager
+def _friendly_errors() -> Iterator[None]:
+    """Đổi lỗi cấu hình/IMAP/DB thành một dòng thông báo và thoát mã 1."""
+    try:
+        yield
+    except typer.Exit, typer.Abort:
+        raise  # hai loại này kế thừa RuntimeError, không được coi là lỗi cấu hình
+    except psycopg.Error as exc:
+        # Không in thông điệp: nó có thể chứa DATABASE_URL kèm mật khẩu.
+        _fail(f"Lỗi PostgreSQL ({type(exc).__name__}). Kiểm tra server và DATABASE_URL.")
+    except imaplib.IMAP4.error as exc:
+        _fail(f"Lỗi IMAP: {exc}")
+    except OSError as exc:
+        _fail(f"Lỗi mạng hoặc ổ đĩa: {type(exc).__name__}")
+    except (RuntimeError, ValueError) as exc:
+        _fail(f"Lỗi cấu hình: {exc}")
+
+
+def _fail(message: str) -> None:
+    typer.echo(message, err=True)
+    raise typer.Exit(1)
+
+
 @db_app.command("migrate")
 def db_migrate() -> None:
     """Tạo/cập nhật schema PostgreSQL (chạy lại an toàn)."""
-    with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
-        applied = apply_migrations(conn)
-    typer.echo(f"Đã áp dụng migration: {applied}" if applied else "Schema đã cập nhật.")
+    with _friendly_errors():
+        with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+            applied = apply_migrations(conn)
+        typer.echo(f"Đã áp dụng migration: {applied}" if applied else "Schema đã cập nhật.")
 
 
-def _sync_once(database: DatabaseConfig, imap: ImapConfig, sync: SyncConfig) -> bool:
+@mail_app.command("folders")
+def mail_folders() -> None:
+    """Liệt kê tên folder thật trên server để điền `SYNC_FOLDERS`."""
+    with _friendly_errors(), ImapClient(ImapConfig.from_env()) as client:
+        for name in client.list_folders():
+            typer.echo(name)
+
+
+@mail_app.command("peek")
+def mail_peek(
+    folder: str = typer.Option("INBOX", help="Folder cần xem."),
+    limit: int = typer.Option(5, min=1, max=50, help="Số thư mới nhất."),
+) -> None:
+    """In ngày, người gửi, tiêu đề, nội dung của vài thư mới nhất (không lưu DB)."""
+    with _friendly_errors(), ImapClient(ImapConfig.from_env()) as client:
+        for uid in client.search(folder, "ALL")[-limit:]:
+            mail = parse_email(client.fetch(uid))
+            typer.echo("-" * 70)
+            typer.echo(f"Ngày   : {mail.sent_at}")
+            typer.echo(f"Từ     : {mail.from_addr}")
+            typer.echo(f"Tiêu đề: {mail.subject}")
+            typer.echo(f"Nội dung:\n{mail.body_text}")
+
+
+def _sync_once(
+    database: DatabaseConfig, imap: ImapConfig, config: SyncConfig, full: bool = False
+) -> bool:
     """Chạy một lượt sync; trả True nếu thành công hoàn toàn."""
     with make_dict_connection(database.database_url) as conn:
         results = run_sync(
-            TrackingRepository(conn), lambda: ImapClient(imap), sync.folders, sync.data_dir
+            IngestionRepository(conn),
+            lambda: ImapClient(imap, since=config.since),
+            config.folders,
+            config.data_dir,
+            full,
         )
     if results is None:
         return True
@@ -55,6 +114,9 @@ def _sync_once(database: DatabaseConfig, imap: ImapConfig, sync: SyncConfig) -> 
 
 def _report(results: list[FolderSyncResult]) -> None:
     for r in results:
+        if r.unavailable:
+            typer.echo(f"{r.folder}: KHÔNG MỞ ĐƯỢC (xem `falcon mail folders`)")
+            continue
         status = "OK" if r.ok else f"LỖI tại UID {r.failed_uid}"
         typer.echo(
             f"{r.folder}: {status} | mới {r.stored}, đã có {r.already_present}, "
@@ -65,15 +127,21 @@ def _report(results: list[FolderSyncResult]) -> None:
 @app.command("sync")
 def sync(
     loop: bool = typer.Option(False, "--loop", help="Lặp theo SYNC_INTERVAL_SECONDS."),
+    full: bool = typer.Option(
+        False, "--full", help="Quét lại từ đầu (sau khi lùi SYNC_SINCE hoặc đổi quy tắc)."
+    ),
 ) -> None:
-    """Kéo mail mới từ IMAP vào PostgreSQL."""
-    database, imap, config = DatabaseConfig.from_env(), ImapConfig.from_env(), SyncConfig.from_env()
-    if not loop:
-        # Lỗi IMAP/DB ném ra làm Typer thoát mã khác 0 (không in mật khẩu: repr đã ẩn).
-        raise typer.Exit(0 if _sync_once(database, imap, config) else 1)
+    """Kéo mail có mã shipment trong subject vào PostgreSQL."""
+    with _friendly_errors():
+        database = DatabaseConfig.from_env()
+        imap, config = ImapConfig.from_env(), SyncConfig.from_env()
+        logger.info("Folder: %s | từ ngày: %s", ", ".join(config.folders), config.since or "tất cả")
+        if not loop:
+            raise typer.Exit(0 if _sync_once(database, imap, config, full) else 1)
     while True:
         try:
-            _sync_once(database, imap, config)
+            _sync_once(database, imap, config, full)
+            full = False  # chỉ quét lại toàn bộ ở lượt đầu thành công
         except Exception as exc:  # noqa: BLE001 - loop phải sống qua lỗi tạm thời
             logger.error("Lượt sync thất bại: %s", type(exc).__name__)
         time.sleep(config.interval_seconds)
@@ -84,7 +152,11 @@ def web(
     port: int = typer.Option(8000, help="Cổng lắng nghe (luôn bind 127.0.0.1)."),
 ) -> None:
     """Chạy web UI chỉ đọc."""
-    database, config = DatabaseConfig.from_env(), SyncConfig.from_env()
+    with _friendly_errors():
+        database, config = DatabaseConfig.from_env(), SyncConfig.from_env()
+        with make_dict_connection(database.database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
     raw_pool = ConnectionPool(
         database.database_url,
         kwargs={"autocommit": True, "row_factory": dict_row},

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}{{ shipment.code }}{% endblock %}
+{% block content %}
+<p><a href="/">&larr; Danh sách</a></p>
+<h1>{{ shipment.code }}</h1>
+<p class="muted">
+  {{ shipment.emails | length }} email ·
+  {{ shipment.emails | map(attribute="attachments") | map("length") | sum }} file đính kèm ·
+  cũ nhất ở trên
+</p>
+{% for e in shipment.emails %}
+<details class="mail"{% if loop.last %} open{% endif %}>
+  <summary>
+    <span class="mail-head">
+      <span class="muted">{{ e.sent_at | datetime }}</span>
+      <span>{{ e.from_addr }}</span>
+      {% if e.attachments %}<span class="muted">📎 {{ e.attachments | length }}</span>{% endif %}
+    </span>
+    <span class="mail-subject">{{ e.subject }}</span>
+  </summary>
+  <div class="mail-body">
+    <dl>
+      <dt>Từ</dt><dd>{{ e.from_addr }}</dd>
+      <dt>Đến</dt><dd>{{ e.to_addrs | join(", ") or "—" }}</dd>
+      {% if e.cc_addrs %}<dt>Cc</dt><dd>{{ e.cc_addrs | join(", ") }}</dd>{% endif %}
+    </dl>
+    <pre class="body">{{ e.body_text }}</pre>
+    {% if e.attachments %}
+    <ul class="files">
+      {% for a in e.attachments %}
+      <li><a href="/attachments/{{ a.id }}">{{ a.filename or "(không tên)" }}</a>
+        <span class="muted">{{ a.size_bytes | filesize }}</span></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </div>
+</details>
+{% endfor %}
+{% endblock %}

@@ -6,8 +6,8 @@ uv run python scripts/test_imap.py AE-49270   # tìm thư theo shipment ID
 
 import sys
 
-from falcon.config import ImapConfig
-from falcon.email import ImapClient
+from falcon.backend.config import ImapConfig
+from falcon.backend.ingestion.imap_client import ImapClient
 
 
 def main() -> None:

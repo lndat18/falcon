@@ -1,0 +1,25 @@
+# PostgreSQL cho falcon. Giá trị ${...} được đọc từ file .env cùng thư mục.
+name: falcon
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-falcon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Thêm POSTGRES_PASSWORD vào file .env}
+      POSTGRES_DB: ${POSTGRES_DB:-falcon}
+    ports:
+      # Chỉ mở cho máy này: database chứa nội dung email khách hàng.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # Từ bản 18, image postgres lưu dữ liệu dưới /var/lib/postgresql (không phải .../data).
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres_data:

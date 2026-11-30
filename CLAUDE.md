@@ -39,18 +39,22 @@ Agent giải quyết bài toán **book trucker** cho Baylink Logistics. Luồng 
 - **Không commit bí mật.** Mật khẩu email, tài khoản portal, cookie/session phải nằm ngoài repo (`.env` hoặc secret manager, đã có trong `.gitignore`). Không ghi chúng vào log hay vào CLAUDE.md.
 - Không dán nội dung email thật (tên khách, mã đơn) vào dịch vụ bên ngoài ngoài các portal cần để báo giá/book.
 
-## Kiến trúc dự kiến
+## Kiến trúc
+
+Mỗi đầu việc một package. Chi tiết và chiều phụ thuộc: `src/falcon/backend/README.md`.
 
 ```
 src/falcon/
-  tracking/  # (đã có) sync email IMAP -> PostgreSQL, web xem theo shipment: xem tracking/tracking_spec.md
-  email/     # IMAP: tìm mail theo shipment ID, tải nội dung + file đính kèm
-  extract/   # trích xuất email -> QuoteRequest (LLM + validation)
-  form/      # schema chuẩn (QuoteRequest, Item, Location, Accessorials, Insurance)
-  mapping/   # canonical -> field của từng portal (hàm thuần)
-  adapter/   # mỗi portal 1 adapter: login, get_quote(), book()
-  compare/   # so sánh, xếp hạng, đề xuất trucker
-  cli/       # chat terminal: hiển thị bảng giá, xin xác nhận, gọi book
+  cli.py              # falcon db migrate | mail folders|peek | sync | web
+  backend/
+    config.py         # đọc .env
+    storage/          # (đã có) PostgreSQL, migration, file đính kèm
+    ingestion/        # (đã có) 1. IMAP -> DB theo mã shipment trong subject: ingestion_spec.md
+    shipments/        # (đã có) truy vấn đọc shipment/email
+    extraction/       # 3. gọi API LLM tổng hợp thông tin lô hàng
+    shipment_info/    # 4. lưu kết quả tổng hợp; chỉ chạy lại khi được yêu cầu hoặc lần đầu
+    agent/            # 5. AI agent check giá (mapping, adapter từng portal, so sánh, book)
+  frontend/           # (đã có) 2. web UI chỉ đọc
 ```
 
 Giao diện adapter thống nhất cho mọi portal: `get_quote(QuoteRequest) -> list[Quote]` và `book(Quote) -> Booking`.
