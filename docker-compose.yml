@@ -1,0 +1,72 @@
+# Toàn bộ falcon: PostgreSQL, migrate (chạy một lần), sync worker, web.
+# Giá trị ${...} được đọc từ file .env cùng thư mục.
+name: falcon
+
+x-app: &app
+  build: .
+  image: falcon-app:local
+  init: true  # để docker stop dừng ngay, không phải chờ 10 giây
+  env_file: .env
+  environment:
+    # Ghi đè giá trị trong .env: trong Docker, database tên là `postgres`, file ở /data.
+    DATABASE_URL: postgresql://${POSTGRES_USER:-falcon}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-falcon}
+    DATA_DIR: /data
+    TZ: ${TZ:-America/New_York}  # múi giờ hiển thị trên web, giống Windows của máy này
+  volumes:
+    - ${DATA_DIR_HOST:?Thêm DATA_DIR_HOST vào file .env}:/data
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+
+services:
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-falcon}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Thêm POSTGRES_PASSWORD vào file .env}
+      POSTGRES_DB: ${POSTGRES_DB:-falcon}
+    ports:
+      # Chỉ mở cho máy này: database chứa nội dung email khách hàng.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # Từ bản 18, image postgres lưu dữ liệu dưới /var/lib/postgresql (không phải .../data).
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    <<: *app
+    command: ["db", "migrate"]
+    restart: "no"
+    depends_on:
+      postgres: {condition: service_healthy}
+
+  sync:
+    <<: *app
+    command: ["sync", "--loop"]
+    restart: unless-stopped
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+  web:
+    <<: *app
+    command: ["web", "--host", "0.0.0.0"]
+    restart: unless-stopped
+    ports:
+      # Chỉ mở trên máy này: web chưa có đăng nhập.
+      - "127.0.0.1:${WEB_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c",
+             "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
+volumes:
+  postgres_data:

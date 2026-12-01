@@ -1,0 +1,15 @@
+# Không bao giờ đưa bí mật hoặc dữ liệu mail vào image.
+.env
+.env.*
+.git
+.venv
+.claude
+**/__pycache__
+.mypy_cache
+.pytest_cache
+.ruff_cache
+var
+tests
+scripts
+src/falcon/frontend_old
+src/falcon/backend_old

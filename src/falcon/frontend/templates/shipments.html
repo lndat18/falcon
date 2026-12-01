@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Shipments{% endblock %}
+{% block content %}
+<h1>Shipments</h1>
+<div class="muted">{{ shipments | length }} shipment{{ "" if shipments | length == 1 else "s" }}{% if q %} matching “{{ q }}”{% endif %}</div>
+<form class="search" method="get" action="/">
+  <input type="search" name="q" value="{{ q }}" maxlength="64"
+         placeholder="Filter by code, e.g. AE-49312">
+  <button type="submit">Filter</button>
+  {% if q %}<a href="/">Clear filter</a>{% endif %}
+</form>
+<div class="panel">
+  <table>
+    <thead>
+      <tr>
+        <th>Code</th><th class="num">Emails</th><th class="num">Files</th><th>First email</th>
+        <th>Latest email</th><th>Latest sender</th><th>Latest subject</th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for s in shipments %}
+      <tr>
+        <td class="nowrap code"><a href="/shipments/{{ s.code | urlencode }}">{{ s.code }}</a></td>
+        <td class="num">{{ s.email_count }}</td>
+        <td class="num">{{ s.attachment_count }}</td>
+        <td class="nowrap">{{ s.first_sent_at | datetime }}</td>
+        <td class="nowrap">{{ s.latest_sent_at | datetime }}</td>
+        <td>{{ s.latest_from }}</td>
+        <td>{{ s.latest_subject }}</td>
+      </tr>
+    {% else %}
+      <tr>
+        <td colspan="7" class="muted">
+          {% if q %}No matching shipments.{% else %}No data yet. Run
+          <code>falcon sync</code> to fetch emails.{% endif %}
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
