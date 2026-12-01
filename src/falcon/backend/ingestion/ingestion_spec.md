@@ -23,7 +23,7 @@ Tiêu chí hoàn thành: xem mục 9.
 - Không tìm shipment ID trong thân thư hoặc nội dung file đính kèm (xem mục 10).
 - Không IMAP IDLE, không hàng đợi/Celery, không async.
 - Không đăng nhập/phân quyền cho web (chỉ bind `127.0.0.1`), không phân trang, không JS framework.
-- Không render HTML của mail (rủi ro XSS/tracking pixel); chỉ hiển thị text.
+- Không tải nội dung từ xa trong mail (tracking pixel).
 - Không lưu file `.eml` gốc; không tải lại file đính kèm quá lớn có chính sách riêng.
 - Không ORM, không Alembic.
 
@@ -98,8 +98,12 @@ emails(
   from_addr text NOT NULL DEFAULT '',
   to_addrs text[] NOT NULL DEFAULT '{}',
   cc_addrs text[] NOT NULL DEFAULT '{}',
+  from_name text NOT NULL DEFAULT '',   -- tên hiển thị (migration 004)
+  to_names text[] NOT NULL DEFAULT '{}', -- cùng thứ tự với to_addrs
+  cc_names text[] NOT NULL DEFAULT '{}',
   sent_at timestamptz,                  -- NULL nếu header Date hỏng
   body_text text NOT NULL DEFAULT '',   -- ưu tiên text/plain; chỉ có HTML thì strip tag
+  body_html text NOT NULL DEFAULT '',   -- HTML gốc, chưa lọc (migration 002)
   created_at timestamptz NOT NULL DEFAULT now()
 )
 
@@ -116,11 +120,18 @@ shipment_emails(
 attachments(
   id bigserial PK, email_id bigint FK,
   filename text, content_type text, size_bytes bigint,
-  sha256 text NOT NULL                  -- đường dẫn = DATA_DIR/attachments/<sha256>
+  sha256 text NOT NULL,                 -- đường dẫn = DATA_DIR/attachments/<sha256>
+  content_id text NOT NULL DEFAULT ''   -- ảnh nhúng `cid:` (migration 003)
 )
 
 sync_state(
   folder text PRIMARY KEY, uidvalidity bigint NOT NULL, last_uid bigint NOT NULL
+)
+
+sync_status(                            -- một dòng (id = 1), migration 005
+  last_attempt_at timestamptz NOT NULL,
+  last_success_at timestamptz,          -- giữ nguyên khi lượt sau lỗi
+  last_error text NOT NULL DEFAULT ''   -- chỉ kiểu lỗi / folder + UID, không có nội dung mail
 )
 
 schema_migrations(version int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())
@@ -140,9 +151,10 @@ Bên cạnh đó: file đính kèm trùng nội dung (cùng sha256) dùng chung 
    2. So `UIDVALIDITY` với `sync_state`. Khác hoặc chưa có → coi `last_uid = 0` (quét lại từ đầu). An toàn vì ingest idempotent (dedupe theo `message_id`).
    3. `UID SEARCH UID {last_uid+1}:* SUBJECT "AE-"`. Lọc bỏ UID `<= last_uid` (IMAP luôn trả ít nhất mail cuối với cú pháp `N:*`).
    4. Với mỗi UID: `fetch` → `parser` → `extract_shipment_codes(subject)`. Không có code hợp lệ thì bỏ qua (SEARCH chỉ là bộ lọc thô, substring).
-   5. Ghi DB trong **một transaction mỗi email**: upsert `emails` theo `message_id` (`ON CONFLICT DO NOTHING` rồi lấy id), insert `email_sources`, upsert `shipments`, insert `shipment_emails`, lưu file đính kèm và insert `attachments` (chỉ khi email mới).
+   5. Ghi DB trong **một transaction mỗi email**: upsert `emails` theo `message_id` (`ON CONFLICT DO NOTHING` rồi lấy id), insert `email_sources`, upsert `shipments`, insert `shipment_emails`, lưu file đính kèm và insert `attachments` (chỉ khi email mới). Email đã có mà `body_html` còn rỗng thì được bổ sung (dùng `sync --full` cho mail cũ). Tên hiển thị của mail cũ cũng được bổ sung theo cách này. Tương tự, ảnh nhúng của email đã có được gắn `content_id`, hoặc thêm mới nếu trước đó chưa lưu. Đây là các ngoại lệ duy nhất của append-only. Phần ảnh có `Content-ID` được coi là file đính kèm dù không có tên file.
    6. Sau mỗi email thành công lưu `last_uid = UID` đó (đứt giữa chừng thì chạy tiếp). Sau khi cả folder xử lý xong: `sync_state.last_uid = UIDNEXT - 1` đã đọc ở bước (i), trước khi SEARCH. Mail đến giữa chừng sẽ được lấy ở lượt sau.
 3. Nhả advisory lock, đóng kết nối.
+4. Ghi kết quả lượt vào `sync_status` (lượt bị bỏ qua vì worker khác giữ lock thì không ghi).
 
 Folder không mở được (sai tên) được báo trong kết quả và lệnh thoát mã khác 0, các folder còn lại vẫn đồng bộ.
 
@@ -155,13 +167,19 @@ Ghi file đính kèm: ghi ra file tạm rồi `rename` sang `<sha256>` (atomic);
 
 ## 7. Web UI
 
-Chỉ đọc, bind `127.0.0.1`, hàm route đồng bộ (`def`, không `async`). Lệnh `falcon web`.
+Chỉ đọc, bind `127.0.0.1` (trong Docker bind `0.0.0.0` nhưng compose chỉ mở cổng trên `127.0.0.1` của máy), hàm route đồng bộ (`def`, không `async`). Lệnh `falcon web`. Toàn bộ chữ trên giao diện và thông báo lỗi HTTP dùng tiếng Anh.
 
 - `GET /`: bảng shipment, sắp theo mail mới nhất giảm dần. Cột: code, số email, số file đính kèm, thời điểm email đầu và mới nhất, người gửi và subject mới nhất. Ô lọc `?q=` khớp một phần `code`.
-- `GET /shipments/{code}`: danh sách email theo `sent_at` tăng dần (`NULLS LAST, id`), email cuối mở sẵn. Mỗi email: ngày, from, subject; bấm mở `<details>` để xem to, cc, `body_text` và file đính kèm có link tải. Code không tồn tại → 404.
-- Ngày giờ hiển thị theo múi giờ của máy chạy web.
+- `GET /shipments/{code}`: danh sách email mới nhất ở trên (`sent_at DESC NULLS LAST, id DESC`), email đầu mở sẵn. Mỗi email: ngày, from, subject; bấm mở `<details>` để xem header kiểu Foxmail (From, To, Cc dạng `Tên<địa chỉ>`, Time đầy đủ; không hiện Size), rồi danh sách file đính kèm, rồi nội dung. Ảnh nhúng đã hiện trong thân mail không liệt kê và không tính vào số file. Code không tồn tại → 404.
+- Ngày giờ hiển thị theo múi giờ của máy chạy web (trong Docker: biến `TZ`, mặc định `America/New_York`).
+- `GET /view/{id}`: bấm tên file mở tab mới. PDF, ảnh raster và text (xét theo đuôi file) trả `inline` kèm `nosniff` (trừ PDF còn kèm CSP sandbox); loại khác tải về như `/attachments/{id}`. Không bao giờ trả inline HTML, SVG, XML.
 - `GET /attachments/{id}`: `FileResponse` từ `DATA_DIR/attachments/<sha256>` với `Content-Disposition: attachment` và tên file đã làm sạch. Không tồn tại → 404.
-- Jinja2 autoescape bật; `body_text` luôn escape, hiển thị `white-space: pre-wrap`.
+- Jinja2 autoescape bật. Mail có `body_html` hiển thị giữ màu/định dạng trong `<iframe srcdoc>` với `sandbox` **không có** `allow-scripts` / `allow-forms`, kèm CSP `default-src 'none'; style-src 'unsafe-inline'; img-src data: <origin>/inline/`. Không chèn HTML mail trực tiếp vào trang.
+- `cid:` trong HTML được đổi thành `/inline/{id}` của file cùng email. Route này chỉ trả PNG, JPEG, GIF, BMP, WebP (không SVG), loại khác → 404.
+- Header của các mail có hai màu luân phiên (đếm từ mail cũ nhất). Khối header trích dẫn trong thân HTML (Foxmail, Outlook) dùng cùng màu với mail chứa nó.
+- Header mọi trang hiện lần sync thành công gần nhất (`Synced 5 min ago`); đỏ khi chưa sync lần nào, lượt gần nhất có lỗi, hoặc quá `max(3 × SYNC_INTERVAL_SECONDS, 15 phút)` không thành công.
+- `GET /health`: JSON `{web, sync: ok|stale, last_success_at, last_error}`, dùng cho Docker healthcheck.
+- Mail chỉ có text: `body_text` escape, hiển thị `white-space: pre-wrap`.
 
 ## 8. Lỗi & trường hợp biên (phần lõi)
 

@@ -49,6 +49,22 @@ class IngestionRepository:
             (folder, uidvalidity, last_uid),
         )
 
+    def record_sync_result(self, error: str = "") -> None:
+        """Ghi kết quả một lượt sync để web hiển thị.
+
+        Args:
+            error: Mô tả ngắn lỗi (không chứa nội dung mail hay mật khẩu); rỗng là thành công.
+
+        """
+        self._conn.execute(
+            "INSERT INTO sync_status (id, last_attempt_at, last_success_at, last_error) "
+            "VALUES (1, now(), CASE WHEN %(error)s = '' THEN now() END, %(error)s) "
+            "ON CONFLICT (id) DO UPDATE SET last_attempt_at = EXCLUDED.last_attempt_at, "
+            "last_success_at = coalesce(EXCLUDED.last_success_at, sync_status.last_success_at), "
+            "last_error = EXCLUDED.last_error",
+            {"error": error},
+        )
+
     def ingest_email(
         self,
         parsed: ParsedEmail,
@@ -66,7 +82,8 @@ class IngestionRepository:
             folder: Folder nguồn.
             uidvalidity: UIDVALIDITY của folder lúc fetch.
             uid: UID trong folder.
-            store_attachment: Ghi nội dung file ra đĩa; chỉ gọi khi email mới.
+            store_attachment: Ghi nội dung file ra đĩa; gọi khi email mới hoặc khi
+                bổ sung ảnh nhúng còn thiếu của email đã có.
 
         Returns:
             True nếu email mới được tạo; False nếu đã có (chỉ bổ sung nguồn/liên kết).
@@ -81,16 +98,19 @@ class IngestionRepository:
             )
             for code in shipment_codes:
                 self._link_shipment(email_id, code)
-            if is_new:
-                for attachment in parsed.attachments:
+            for attachment in parsed.attachments:
+                if is_new:
                     store_attachment(attachment)
                     self._insert_attachment(email_id, attachment)
+                elif attachment.content_id:
+                    self._backfill_inline(email_id, attachment, store_attachment)
         return is_new
 
     def _upsert_email(self, parsed: ParsedEmail) -> tuple[int, bool]:
         row = self._conn.execute(
             "INSERT INTO emails (message_id, subject, from_addr, to_addrs, cc_addrs, sent_at, "
-            "body_text) VALUES (%s, %s, %s, %s, %s, %s, %s) "
+            "body_text, body_html, from_name, to_names, cc_names) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (message_id) DO NOTHING RETURNING id",
             (
                 parsed.message_id,
@@ -100,6 +120,10 @@ class IngestionRepository:
                 parsed.cc_addrs,
                 parsed.sent_at,
                 parsed.body_text,
+                parsed.body_html,
+                parsed.from_name,
+                parsed.to_names,
+                parsed.cc_names,
             ),
         ).fetchone()
         if row:
@@ -109,7 +133,22 @@ class IngestionRepository:
         ).fetchone()
         if existing is None:
             raise RuntimeError("Email biến mất giữa INSERT và SELECT")
+        self._backfill_email(existing["id"], parsed)
         return existing["id"], False
+
+    def _backfill_email(self, email_id: int, parsed: ParsedEmail) -> None:
+        """Bổ sung cột mới cho mail lưu trước migration (chạy khi `sync --full`)."""
+        self._conn.execute(
+            "UPDATE emails SET from_name = %s, to_names = %s, cc_names = %s "
+            "WHERE id = %s AND from_name = '' "
+            "AND cardinality(to_names) = 0 AND cardinality(cc_names) = 0",
+            (parsed.from_name, parsed.to_names, parsed.cc_names, email_id),
+        )
+        if parsed.body_html:
+            self._conn.execute(
+                "UPDATE emails SET body_html = %s WHERE id = %s AND body_html = ''",
+                (parsed.body_html, email_id),
+            )
 
     def _link_shipment(self, email_id: int, code: str) -> None:
         row = self._conn.execute(
@@ -125,15 +164,40 @@ class IngestionRepository:
             (row["id"], email_id),
         )
 
+    def _backfill_inline(
+        self,
+        email_id: int,
+        attachment: ParsedAttachment,
+        store_attachment: Callable[[ParsedAttachment], None],
+    ) -> None:
+        """Gắn Content-ID cho ảnh nhúng của email lưu trước migration 003."""
+        known = self._conn.execute(
+            "SELECT 1 FROM attachments WHERE email_id = %s AND content_id = %s",
+            (email_id, attachment.content_id),
+        ).fetchone()
+        if known:
+            return
+        updated = self._conn.execute(
+            "UPDATE attachments SET content_id = %s WHERE id = ("
+            "SELECT id FROM attachments WHERE email_id = %s AND sha256 = %s "
+            "AND content_id = '' ORDER BY id LIMIT 1)",
+            (attachment.content_id, email_id, attachment.sha256),
+        )
+        if updated.rowcount == 0:
+            store_attachment(attachment)
+            self._insert_attachment(email_id, attachment)
+
     def _insert_attachment(self, email_id: int, attachment: ParsedAttachment) -> None:
         self._conn.execute(
-            "INSERT INTO attachments (email_id, filename, content_type, size_bytes, sha256) "
-            "VALUES (%s, %s, %s, %s, %s)",
+            "INSERT INTO attachments "
+            "(email_id, filename, content_type, size_bytes, sha256, content_id) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
             (
                 email_id,
                 attachment.filename,
                 attachment.content_type,
                 attachment.size_bytes,
                 attachment.sha256,
+                attachment.content_id,
             ),
         )

@@ -4,11 +4,13 @@ from psycopg import Connection
 from psycopg.rows import DictRow
 
 from falcon.backend.shipments.models import (
+    INLINE_IMAGE_TYPES,
     AttachmentInfo,
     EmailView,
     ShipmentDetail,
     ShipmentSummary,
     StoredAttachment,
+    SyncStatus,
 )
 
 
@@ -44,19 +46,22 @@ class ShipmentRepository:
             "  ORDER BY e.sent_at DESC NULLS LAST, e.id DESC LIMIT 1"
             ") l CROSS JOIN LATERAL ("
             "  SELECT count(*) AS email_count, min(e.sent_at) AS first_sent_at, "
-            "  coalesce(sum((SELECT count(*) FROM attachments a WHERE a.email_id = e.id)), 0)"
+            "  coalesce(sum((SELECT count(*) FROM attachments a WHERE a.email_id = e.id "
+            # Không đếm ảnh nhúng đã hiện trong thân mail.
+            "    AND NOT (a.content_id <> '' AND lower(a.content_type) = ANY(%s) "
+            "    AND strpos(e.body_html, 'cid:' || a.content_id) > 0))), 0)"
             "  ::bigint AS attachment_count "
             "  FROM shipment_emails se JOIN emails e ON e.id = se.email_id "
             "  WHERE se.shipment_id = s.id"
             ") t "
             "WHERE s.code ILIKE %s ESCAPE '\\' "
             "ORDER BY l.sent_at DESC NULLS LAST, s.id DESC",
-            (pattern,),
+            (sorted(INLINE_IMAGE_TYPES), pattern),
         ).fetchall()
         return [ShipmentSummary(**row) for row in rows]
 
     def get_shipment_detail(self, code: str) -> ShipmentDetail | None:
-        """Lấy shipment và các email của nó theo `sent_at` tăng dần.
+        """Lấy shipment và các email của nó theo `sent_at` giảm dần (mới nhất trước).
 
         Args:
             code: Mã shipment (chuẩn hóa in hoa tại đây).
@@ -72,9 +77,9 @@ class ShipmentRepository:
             return None
         rows = self._conn.execute(
             "SELECT e.id, e.subject, e.from_addr, e.to_addrs, e.cc_addrs, e.sent_at, "
-            "e.body_text "
+            "e.body_text, e.body_html, e.from_name, e.to_names, e.cc_names "
             "FROM shipment_emails se JOIN emails e ON e.id = se.email_id "
-            "WHERE se.shipment_id = %s ORDER BY e.sent_at ASC NULLS LAST, e.id",
+            "WHERE se.shipment_id = %s ORDER BY e.sent_at DESC NULLS LAST, e.id DESC",
             (shipment["id"],),
         ).fetchall()
         attachments = self._attachments_by_email([row["id"] for row in rows])
@@ -82,18 +87,25 @@ class ShipmentRepository:
         return ShipmentDetail(code=shipment["code"], emails=emails)
 
     def get_attachment(self, attachment_id: int) -> StoredAttachment | None:
-        """Lấy filename và sha256 của attachment, `None` nếu không có."""
+        """Lấy filename, sha256, content_type của attachment, `None` nếu không có."""
         row = self._conn.execute(
-            "SELECT filename, sha256 FROM attachments WHERE id = %s", (attachment_id,)
+            "SELECT filename, sha256, content_type FROM attachments WHERE id = %s", (attachment_id,)
         ).fetchone()
         return StoredAttachment(**row) if row else None
+
+    def get_sync_status(self) -> SyncStatus | None:
+        """Kết quả lượt sync gần nhất, `None` nếu worker chưa chạy lần nào."""
+        row = self._conn.execute(
+            "SELECT last_attempt_at, last_success_at, last_error FROM sync_status"
+        ).fetchone()
+        return SyncStatus(**row) if row else None
 
     def _attachments_by_email(self, email_ids: list[int]) -> dict[int, list[AttachmentInfo]]:
         if not email_ids:
             return {}
         rows = self._conn.execute(
-            "SELECT id, email_id, filename, content_type, size_bytes FROM attachments "
-            "WHERE email_id = ANY(%s) ORDER BY id",
+            "SELECT id, email_id, filename, content_type, size_bytes, content_id "
+            "FROM attachments WHERE email_id = ANY(%s) ORDER BY id",
             (email_ids,),
         ).fetchall()
         grouped: dict[int, list[AttachmentInfo]] = {}
@@ -104,6 +116,7 @@ class ShipmentRepository:
                     filename=row["filename"],
                     content_type=row["content_type"],
                     size_bytes=row["size_bytes"],
+                    content_id=row["content_id"],
                 )
             )
         return grouped

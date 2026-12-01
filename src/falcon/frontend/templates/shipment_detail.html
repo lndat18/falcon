@@ -1,39 +1,89 @@
 {% extends "base.html" %}
 {% block title %}{{ shipment.code }}{% endblock %}
 {% block content %}
-<p><a href="/">&larr; Danh sách</a></p>
+{% macro recipients(label, people) %}
+<dt>{{ label }}:</dt>
+<dd>
+  {% for name, address in people %}
+  <span>{{ name }}<span class="muted">&lt;{{ address }}&gt;</span>{{ "," if not loop.last }}</span>
+  {% else %}—{% endfor %}
+</dd>
+{% endmacro %}
+<p><a href="/">&larr; All shipments</a></p>
 <h1>{{ shipment.code }}</h1>
+{% set email_total = shipment.emails | length %}
+{% set totals = namespace(files=0) %}
+{% for e in shipment.emails %}
+  {% set totals.files = totals.files + file_attachments(e.body_html, e.attachments) | length %}
+{% endfor %}
+{% set file_total = totals.files %}
 <p class="muted">
-  {{ shipment.emails | length }} email ·
-  {{ shipment.emails | map(attribute="attachments") | map("length") | sum }} file đính kèm ·
-  cũ nhất ở trên
+  {{ email_total }} email{{ "" if email_total == 1 else "s" }} ·
+  {{ file_total }} attachment{{ "" if file_total == 1 else "s" }} ·
+  newest first
 </p>
 {% for e in shipment.emails %}
-<details class="mail"{% if loop.last %} open{% endif %}>
+{# Đếm từ mail cũ nhất để mail mới đến không làm đổi màu các mail cũ. #}
+{% set tone = "gray" if loop.revindex is odd else "blue" %}
+{% set files = file_attachments(e.body_html, e.attachments) %}
+<details class="mail mail-{{ tone }}"
+         {%- if loop.first %} open{% endif %}>
   <summary>
     <span class="mail-head">
       <span class="muted">{{ e.sent_at | datetime }}</span>
-      <span>{{ e.from_addr }}</span>
-      {% if e.attachments %}<span class="muted">📎 {{ e.attachments | length }}</span>{% endif %}
+      <span>{{ e.from_name | display_name(e.from_addr) }}</span>
+      {% if files %}<span class="muted">📎 {{ files | length }}</span>{% endif %}
     </span>
     <span class="mail-subject">{{ e.subject }}</span>
   </summary>
   <div class="mail-body">
     <dl>
-      <dt>Từ</dt><dd>{{ e.from_addr }}</dd>
-      <dt>Đến</dt><dd>{{ e.to_addrs | join(", ") or "—" }}</dd>
-      {% if e.cc_addrs %}<dt>Cc</dt><dd>{{ e.cc_addrs | join(", ") }}</dd>{% endif %}
+      {{ recipients("From", contacts([e.from_addr], [e.from_name]) if e.from_addr else []) }}
+      {{ recipients("To", contacts(e.to_addrs, e.to_names)) }}
+      {% if e.cc_addrs %}{{ recipients("Cc", contacts(e.cc_addrs, e.cc_names)) }}{% endif %}
+      <dt>Time:</dt><dd>{{ e.sent_at | full_datetime }}</dd>
     </dl>
-    <pre class="body">{{ e.body_text }}</pre>
-    {% if e.attachments %}
+    {% if files %}
     <ul class="files">
-      {% for a in e.attachments %}
-      <li><a href="/attachments/{{ a.id }}">{{ a.filename or "(không tên)" }}</a>
-        <span class="muted">{{ a.size_bytes | filesize }}</span></li>
+      {% for a in files %}
+      {% set ext = a.filename | file_extension %}
+      <li>
+        <a class="file" href="/view/{{ a.id }}" target="_blank" rel="noopener">
+          <span class="badge badge-{{ ext }}">{{ ext[:4] or "file" }}</span>
+          {{ a.filename or "(unnamed)" }}</a>
+        <span class="muted">({{ a.size_bytes | filesize }})</span>
+        {% if ext in viewable_extensions %}
+        <a class="save" href="/attachments/{{ a.id }}">Download</a>
+        {% else %}<span class="muted">· downloads</span>{% endif %}
+      </li>
       {% endfor %}
     </ul>
+    {% endif %}
+    {% if e.body_html %}
+    {# Tuyệt đối không thêm allow-scripts: cùng allow-same-origin sẽ mất cách ly. #}
+    <iframe class="body-html" title="Email content"
+            sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+            srcdoc="{{ e.body_html
+                    | email_document(e.attachments, request.base_url ~ "inline/", tone) }}"></iframe>
+    {% else %}
+    <pre class="body">{{ e.body_text }}</pre>
     {% endif %}
   </div>
 </details>
 {% endfor %}
+<script>
+  // Cho khung mail cao bằng nội dung; mail đang gập thì đo lại khi được mở.
+  function fit(frame) {
+    const root = frame.contentDocument?.documentElement;
+    if (!root || !frame.offsetWidth) return;
+    frame.style.height = "0";
+    const scrollbar = root.scrollWidth > root.clientWidth ? 20 : 0;
+    frame.style.height = `${root.scrollHeight + scrollbar + 2}px`;
+  }
+  for (const frame of document.querySelectorAll("iframe.body-html")) {
+    frame.addEventListener("load", () => fit(frame));
+    frame.closest("details").addEventListener("toggle", () => fit(frame));
+    fit(frame);
+  }
+</script>
 {% endblock %}

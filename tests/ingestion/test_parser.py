@@ -106,5 +106,43 @@ def test_attachments_extracted(make_message: MessageFactory) -> None:
     assert "test" not in parsed.body_text  # attachment không lẫn vào body
 
 
+def test_html_body_is_kept_alongside_plain_text(make_message: MessageFactory) -> None:
+    msg = make_message(body="plain text")
+    msg.add_alternative('<p style="color:red">html text</p>', subtype="html")
+    parsed = parse_email(msg)
+    assert parsed.body_text.strip() == "plain text"
+    assert parsed.body_html.strip() == '<p style="color:red">html text</p>'
+
+
+def test_plain_only_mail_has_no_html(make_message: MessageFactory) -> None:
+    assert parse_email(make_message()).body_html == ""
+
+
+def test_inline_image_without_filename_keeps_content_id(
+    make_message: MessageFactory,
+) -> None:
+    msg = make_message(body="text")
+    msg.add_alternative('<img src="cid:logo@x">', subtype="html")
+    html_part = msg.get_body(("html",))
+    assert html_part is not None
+    html_part.add_related(b"png", maintype="image", subtype="png", cid="<logo@x>")
+
+    parsed = parse_email(msg)
+
+    assert [(a.content_id, a.content) for a in parsed.attachments] == [("logo@x", b"png")]
+    assert parsed.body_html.strip() == '<img src="cid:logo@x">'
+
+
+def test_display_names_are_kept_in_address_order(make_message: MessageFactory) -> None:
+    msg = make_message()
+    del msg["To"]
+    msg["To"] = '"Doe, John" <john@example.com>, plain@example.com'
+    parsed = parse_email(message_from_bytes(msg.as_bytes(), policy=policy.default))
+    assert parsed.from_name == "Alice"
+    assert parsed.to_addrs == ["john@example.com", "plain@example.com"]
+    assert parsed.to_names == ["Doe, John", ""]
+    assert (parsed.cc_addrs, parsed.cc_names) == (["dan@example.com"], [""])
+
+
 def test_strip_html_basic() -> None:
     assert strip_html("<div>a</div><div>b</div>") == "a\nb"

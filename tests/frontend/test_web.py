@@ -1,8 +1,10 @@
 """Test web (TestClient) với repository giả thay cho PostgreSQL."""
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from html import unescape
 from pathlib import Path
 from typing import Any, cast
 
@@ -15,6 +17,7 @@ from falcon.backend.shipments.models import (
     ShipmentDetail,
     ShipmentSummary,
     StoredAttachment,
+    SyncStatus,
 )
 from falcon.frontend.app import create_app, sanitize_filename
 
@@ -35,6 +38,7 @@ class FakeRepo:
 
     last_query: str | None = None
     attachments: dict[int, StoredAttachment] = {}
+    sync_status: SyncStatus | None = None
 
     def __init__(self, conn: object) -> None:
         pass
@@ -79,6 +83,9 @@ class FakeRepo:
     def get_attachment(self, attachment_id: int) -> StoredAttachment | None:
         return FakeRepo.attachments.get(attachment_id)
 
+    def get_sync_status(self) -> SyncStatus | None:
+        return FakeRepo.sync_status
+
 
 @pytest.fixture
 def data_dir(tmp_path: Path) -> Path:
@@ -90,6 +97,7 @@ def client(monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> TestClient:
     monkeypatch.setattr("falcon.frontend.app.ShipmentRepository", FakeRepo)
     FakeRepo.attachments = {}
     FakeRepo.last_query = None
+    FakeRepo.sync_status = None
     return TestClient(create_app(cast("Any", FakePool()), data_dir))
 
 
@@ -115,10 +123,116 @@ def test_query_value_is_escaped(client: TestClient) -> None:
     assert "<script>x</script>" not in resp.text
 
 
+def test_html_mail_renders_in_sandboxed_iframe(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = FakeRepo.get_shipment_detail
+
+    def with_html(self: FakeRepo, code: str) -> ShipmentDetail | None:
+        detail = original(self, code)
+        assert detail is not None
+        html = f'<p style="color:red">"do"</p>{XSS}'
+        email = detail.emails[0].model_copy(update={"body_html": html})
+        return detail.model_copy(update={"emails": [email]})
+
+    monkeypatch.setattr(FakeRepo, "get_shipment_detail", with_html)
+
+    page = client.get("/shipments/AE-49270").text
+
+    sandbox = re.search(r'sandbox="([^"]*)"', page)
+    assert sandbox is not None
+    assert "allow-scripts" not in sandbox[1]
+    assert "allow-forms" not in sandbox[1]
+    srcdoc = re.search(r'srcdoc="([^"]*)"', page)
+    assert srcdoc is not None  # không có dấu nháy lọt ra khỏi thuộc tính
+    document = unescape(srcdoc[1])
+    assert document.index("Content-Security-Policy") < document.index("color:red")
+    assert "default-src 'none'" in document
+    assert document.endswith(XSS)
+    assert XSS not in page
+    assert '<pre class="body">' not in page
+
+
+def test_inline_image_served_only_for_safe_types(client: TestClient, tmp_path: Path) -> None:
+    target = tmp_path / "attachments" / SHA
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"img")
+    FakeRepo.attachments = {
+        1: StoredAttachment(filename="a.png", sha256=SHA, content_type="image/png"),
+        2: StoredAttachment(filename="a.svg", sha256=SHA, content_type="image/svg+xml"),
+    }
+
+    image = client.get("/inline/1")
+
+    assert (image.status_code, image.content) == (200, b"img")
+    assert image.headers["content-type"] == "image/png"
+    assert image.headers["x-content-type-options"] == "nosniff"
+    assert "sandbox" in image.headers["content-security-policy"]
+    assert client.get("/inline/2").status_code == 404
+    assert client.get("/inline/3").status_code == 404
+
+
+def test_mail_colors_alternate_and_stay_stable(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    original = FakeRepo.get_shipment_detail
+    total = 3
+
+    def newest_first(self: FakeRepo, code: str) -> ShipmentDetail | None:
+        detail = original(self, code)
+        assert detail is not None
+        emails = [detail.emails[0].model_copy(update={"id": i}) for i in range(total)]
+        return detail.model_copy(update={"emails": emails})
+
+    monkeypatch.setattr(FakeRepo, "get_shipment_detail", newest_first)
+
+    def colors() -> list[str]:
+        return re.findall(r'class="mail mail-(\w+)"', client.get("/shipments/AE-49270").text)
+
+    assert colors() == ["gray", "blue", "gray"]
+    total = 4  # thêm một mail mới ở đầu
+    assert colors() == ["blue", "gray", "blue", "gray"]
+
+
+@pytest.mark.parametrize(
+    ("filename", "media_type", "disposition"),
+    [
+        ("SED.pdf", "application/pdf", "inline"),
+        ("note.txt", "text/plain; charset=utf-8", "inline"),
+        ("page.html", "application/octet-stream", "attachment"),
+        ("logo.svg", "application/octet-stream", "attachment"),
+        ("sheet.xlsx", "application/octet-stream", "attachment"),
+    ],
+)
+def test_view_opens_only_safe_types(
+    client: TestClient, data_dir: Path, filename: str, media_type: str, disposition: str
+) -> None:
+    target = data_dir / "attachments" / SHA
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(b"data")
+    FakeRepo.attachments = {
+        1: StoredAttachment(filename=filename, sha256=SHA, content_type="text/html")
+    }
+
+    response = client.get("/view/1")
+
+    assert response.status_code == 200
+    assert response.headers["content-type"] == media_type
+    assert response.headers["content-disposition"].startswith(disposition)
+    assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_attachments_are_listed_before_body(client: TestClient) -> None:
+    page = client.get("/shipments/AE-49270").text
+
+    assert page.index('href="/view/5"') < page.index('<pre class="body">')
+    assert 'href="/attachments/5"' in page
+
+
 def test_detail_ok_and_body_escaped(client: TestClient) -> None:
     resp = client.get("/shipments/AE-49270")
     assert resp.status_code == 200
-    assert "<script>" not in resp.text
+    assert XSS not in resp.text
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in resp.text
     assert "&lt;b&gt;bold&lt;/b&gt;" in resp.text
     assert 'href="/attachments/5"' in resp.text
@@ -180,3 +294,36 @@ def test_docs_disabled(client: TestClient) -> None:
 )
 def test_sanitize_filename(raw: str, expected: str) -> None:
     assert sanitize_filename(raw) == expected
+
+
+def test_header_shows_logo(client: TestClient) -> None:
+    assert 'src="/static/logo.png"' in client.get("/").text
+    logo = client.get("/static/logo.png")
+    assert logo.status_code == 200
+    assert logo.headers["content-type"] == "image/png"
+
+
+def test_header_warns_when_never_synced(client: TestClient) -> None:
+    page = client.get("/").text
+    assert 'class="sync sync-stale"' in page
+    assert "Not synced yet" in page
+
+
+def test_header_shows_recent_sync(client: TestClient) -> None:
+    now = datetime.now(UTC)
+    FakeRepo.sync_status = SyncStatus(last_attempt_at=now, last_success_at=now, last_error="")
+    page = client.get("/shipments/AE-49270").text
+    assert "Synced just now" in page
+    assert 'class="sync"' in page
+
+
+def test_health_reports_sync(client: TestClient) -> None:
+    assert client.get("/health").json() == {
+        "web": "ok",
+        "sync": "stale",
+        "last_success_at": None,
+        "last_error": "",
+    }
+    now = datetime.now(UTC)
+    FakeRepo.sync_status = SyncStatus(last_attempt_at=now, last_success_at=now, last_error="")
+    assert client.get("/health").json()["sync"] == "ok"

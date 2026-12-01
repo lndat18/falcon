@@ -65,12 +65,20 @@ def _header_text(message: Message, name: str) -> str:
         return ""
 
 
-def _addresses(message: Message, name: str) -> list[str]:
+def _contacts(message: Message, name: str) -> list[tuple[str, str]]:
+    """Trả các cặp (tên hiển thị, địa chỉ) của một header địa chỉ."""
     try:
-        values = [str(v) for v in message.get_all(name, [])]
+        pairs: list[tuple[str, str]] = []
+        for value in message.get_all(name, []):
+            # Header của `policy.default` tách đúng cả tên đã mã hóa có chứa dấu phẩy.
+            parsed = getattr(value, "addresses", None)
+            if parsed is None:
+                pairs += getaddresses([str(value)])
+            else:
+                pairs += [(a.display_name, a.addr_spec) for a in parsed]
     except Exception:  # noqa: BLE001
         return []
-    return [_clean(addr) for _, addr in getaddresses(values) if addr]
+    return [(_clean(who), _clean(addr)) for who, addr in pairs if addr and addr != "<>"]
 
 
 def _parse_sent_at(message: Message) -> datetime | None:
@@ -93,7 +101,14 @@ def _message_id(message: EmailMessage) -> str:
 
 
 def _is_attachment(part: Message) -> bool:
-    return part.get_content_disposition() == "attachment" or part.get_filename() is not None
+    if part.get_content_disposition() == "attachment" or part.get_filename() is not None:
+        return True
+    # Ảnh nhúng có thể không có tên file, chỉ có Content-ID.
+    return part.get_content_maintype() == "image" and bool(_content_id(part))
+
+
+def _content_id(part: Message) -> str:
+    return _header_text(part, "Content-ID").strip("<>")
 
 
 def _decode_text_part(part: Message) -> str:
@@ -107,7 +122,8 @@ def _decode_text_part(part: Message) -> str:
         return payload.decode("utf-8", errors="replace")
 
 
-def _extract_body(message: EmailMessage) -> str:
+def _extract_body(message: EmailMessage) -> tuple[str, str]:
+    """Trả (text thuần, HTML gốc); phần không có trong mail là chuỗi rỗng."""
     plain: str | None = None
     html: str | None = None
     for part in message.walk():
@@ -118,9 +134,9 @@ def _extract_body(message: EmailMessage) -> str:
             plain = _decode_text_part(part)
         elif content_type == "text/html" and html is None:
             html = _decode_text_part(part)
-    if plain is not None:
-        return _clean(plain)
-    return _clean(strip_html(html)) if html is not None else ""
+    html = _clean(html or "")
+    text = _clean(plain) if plain is not None else _clean(strip_html(html))
+    return text, html
 
 
 def _extract_attachments(message: EmailMessage) -> list[ParsedAttachment]:
@@ -138,6 +154,7 @@ def _extract_attachments(message: EmailMessage) -> list[ParsedAttachment]:
                 size_bytes=len(payload),
                 sha256=hashlib.sha256(payload).hexdigest(),
                 content=payload,
+                content_id=_content_id(part),
             )
         )
     return attachments
@@ -152,16 +169,24 @@ def parse_email(message: EmailMessage) -> ParsedEmail:
     Returns:
         `ParsedEmail`. Header Date hỏng cho `sent_at=None`; thiếu Message-ID thì
         dùng `sha256:<hash nội dung>`; không có text/plain thì strip HTML.
+        `body_html` giữ nguyên HTML gốc nếu có.
 
     """
-    from_addrs = _addresses(message, "From")
+    senders = _contacts(message, "From")
+    from_name, from_addr = senders[0] if senders else ("", "")
+    to, cc = _contacts(message, "To"), _contacts(message, "Cc")
+    body_text, body_html = _extract_body(message)
     return ParsedEmail(
         message_id=_message_id(message),
         subject=_header_text(message, "Subject"),
-        from_addr=from_addrs[0] if from_addrs else "",
-        to_addrs=_addresses(message, "To"),
-        cc_addrs=_addresses(message, "Cc"),
+        from_addr=from_addr,
+        to_addrs=[addr for _, addr in to],
+        cc_addrs=[addr for _, addr in cc],
+        from_name=from_name,
+        to_names=[who for who, _ in to],
+        cc_names=[who for who, _ in cc],
         sent_at=_parse_sent_at(message),
-        body_text=_extract_body(message),
+        body_text=body_text,
+        body_html=body_html,
         attachments=_extract_attachments(message),
     )

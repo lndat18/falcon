@@ -1,24 +1,54 @@
 """FastAPI app chỉ đọc: danh sách shipment, chi tiết shipment, tải file đính kèm."""
 
 import re
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi import Path as PathParam
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from psycopg import Connection
 from psycopg.rows import DictRow
 from psycopg_pool import ConnectionPool
 
+from falcon.backend.shipments.models import INLINE_IMAGE_TYPES, StoredAttachment
 from falcon.backend.shipments.repository import ShipmentRepository
 from falcon.backend.storage.attachments import attachment_path
-from falcon.frontend.formatting import format_datetime, format_size
+from falcon.frontend.formatting import (
+    contacts,
+    describe_sync,
+    display_name,
+    email_document,
+    file_attachments,
+    file_extension,
+    format_datetime,
+    format_full_datetime,
+    format_size,
+    stale_after,
+)
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
+_STATIC_DIR = Path(__file__).parent / "static"
 _UNSAFE_FILENAME_CHARS = re.compile(r'[\x00-\x1f\x7f/\\"]')
 _MAX_BIGINT = 2**63 - 1
+# Loại file mở ngay trên trình duyệt, suy từ đuôi file (người gửi hay khai
+# `application/octet-stream`). Tuyệt đối không thêm HTML, SVG, XML: chạy được script.
+_VIEWABLE_TYPES = {
+    "pdf": "application/pdf",
+    "png": "image/png",
+    "jpg": "image/jpeg",
+    "jpeg": "image/jpeg",
+    "gif": "image/gif",
+    "bmp": "image/bmp",
+    "webp": "image/webp",
+    "txt": "text/plain; charset=utf-8",
+    "csv": "text/plain; charset=utf-8",
+    "log": "text/plain; charset=utf-8",
+}
+AttachmentId = Annotated[int, PathParam(ge=1, le=_MAX_BIGINT)]
 
 
 def sanitize_filename(filename: str) -> str:
@@ -36,54 +66,128 @@ def sanitize_filename(filename: str) -> str:
     return cleaned or "attachment"
 
 
-def create_app(pool: ConnectionPool[Connection[DictRow]], data_dir: Path) -> FastAPI:
+def create_app(
+    pool: ConnectionPool[Connection[DictRow]], data_dir: Path, sync_interval_seconds: int = 300
+) -> FastAPI:
     """Tạo app web.
 
     Args:
         pool: Pool kết nối (autocommit, row dict) đã mở; người gọi quản lý vòng đời.
         data_dir: Thư mục gốc `DATA_DIR`.
+        sync_interval_seconds: Chu kỳ sync, để biết khi nào báo sync bị chậm.
 
     Returns:
-        App FastAPI với 3 route GET đồng bộ.
+        App FastAPI với các route GET đồng bộ.
 
     """
+    sync_limit = stale_after(sync_interval_seconds)
     app = FastAPI(title="falcon", docs_url=None, redoc_url=None, openapi_url=None)
+    app.mount("/static", StaticFiles(directory=_STATIC_DIR), name="static")
     templates = Jinja2Templates(directory=_TEMPLATES_DIR)
-    templates.env.filters.update(datetime=format_datetime, filesize=format_size)
+    templates.env.filters.update(
+        datetime=format_datetime,
+        full_datetime=format_full_datetime,
+        filesize=format_size,
+        email_document=email_document,
+        display_name=display_name,
+        file_extension=file_extension,
+    )
+    templates.env.globals.update(
+        contacts=contacts,
+        file_attachments=file_attachments,
+        viewable_extensions=frozenset(_VIEWABLE_TYPES),
+    )
+
+    def render(
+        request: Request, repo: ShipmentRepository, name: str, context: dict[str, Any]
+    ) -> HTMLResponse:
+        sync = describe_sync(repo.get_sync_status(), datetime.now(UTC), sync_limit)
+        return templates.TemplateResponse(request, name, {**context, "sync": sync})
 
     @app.get("/", response_class=HTMLResponse)
     def list_shipments(request: Request, q: str = Query(default="", max_length=64)) -> HTMLResponse:
         with pool.connection() as conn:
-            shipments = ShipmentRepository(conn).list_shipments(q)
-        return templates.TemplateResponse(
-            request, "shipments.html", {"shipments": shipments, "q": q}
-        )
+            repo = ShipmentRepository(conn)
+            context = {"shipments": repo.list_shipments(q), "q": q}
+            return render(request, repo, "shipments.html", context)
 
     @app.get("/shipments/{code}", response_class=HTMLResponse)
     def shipment_detail(request: Request, code: str) -> HTMLResponse:
         with pool.connection() as conn:
-            detail = ShipmentRepository(conn).get_shipment_detail(code)
-        if detail is None:
-            raise HTTPException(status_code=404, detail="Không có shipment này")
-        return templates.TemplateResponse(request, "shipment_detail.html", {"shipment": detail})
+            repo = ShipmentRepository(conn)
+            detail = repo.get_shipment_detail(code)
+            if detail is None:
+                raise HTTPException(status_code=404, detail="Shipment not found")
+            return render(request, repo, "shipment_detail.html", {"shipment": detail})
 
-    @app.get("/attachments/{attachment_id}")
-    def download_attachment(
-        attachment_id: Annotated[int, PathParam(ge=1, le=_MAX_BIGINT)],
-    ) -> FileResponse:
+    @app.get("/health")
+    def health() -> JSONResponse:
+        """Web và database còn chạy không, lượt sync gần nhất ra sao (Docker healthcheck)."""
+        with pool.connection() as conn:
+            status = ShipmentRepository(conn).get_sync_status()
+        sync = describe_sync(status, datetime.now(UTC), sync_limit)
+        last_success = status.last_success_at if status else None
+        return JSONResponse(
+            {
+                "web": "ok",
+                "sync": "stale" if sync.stale else "ok",
+                "last_success_at": last_success.isoformat() if last_success else None,
+                "last_error": status.last_error if status else "",
+            }
+        )
+
+    def find_file(attachment_id: int) -> tuple[StoredAttachment, Path]:
         with pool.connection() as conn:
             stored = ShipmentRepository(conn).get_attachment(attachment_id)
         if stored is None:
-            raise HTTPException(status_code=404, detail="Không có file đính kèm")
+            raise HTTPException(status_code=404, detail="Attachment not found")
         path = attachment_path(data_dir, stored.sha256)
         if not path.is_file():
-            raise HTTPException(status_code=404, detail="File đính kèm không còn trên đĩa")
+            raise HTTPException(status_code=404, detail="Attachment file is missing on disk")
+        return stored, path
+
+    @app.get("/attachments/{attachment_id}")
+    def download_attachment(attachment_id: AttachmentId) -> FileResponse:
+        stored, path = find_file(attachment_id)
         return FileResponse(
             path,
             media_type="application/octet-stream",
             filename=sanitize_filename(stored.filename),
             content_disposition_type="attachment",
             headers={"X-Content-Type-Options": "nosniff"},
+        )
+
+    @app.get("/view/{attachment_id}")
+    def view_attachment(attachment_id: AttachmentId) -> FileResponse:
+        stored, path = find_file(attachment_id)
+        extension = file_extension(stored.filename)
+        media_type = _VIEWABLE_TYPES.get(extension)
+        if media_type is None:
+            return download_attachment(attachment_id)
+        headers = {"X-Content-Type-Options": "nosniff"}
+        if extension != "pdf":  # trình xem PDF của Chrome không chạy trong sandbox
+            headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+        return FileResponse(
+            path,
+            media_type=media_type,
+            filename=sanitize_filename(stored.filename),
+            content_disposition_type="inline",
+            headers=headers,
+        )
+
+    @app.get("/inline/{attachment_id}")
+    def inline_image(attachment_id: AttachmentId) -> FileResponse:
+        stored, path = find_file(attachment_id)
+        media_type = stored.content_type.lower()
+        if media_type not in INLINE_IMAGE_TYPES:
+            raise HTTPException(status_code=404, detail="Not an inline image")
+        return FileResponse(
+            path,
+            media_type=media_type,
+            headers={
+                "X-Content-Type-Options": "nosniff",
+                "Content-Security-Policy": "default-src 'none'; sandbox",
+            },
         )
 
     return app

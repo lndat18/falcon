@@ -73,8 +73,8 @@ def _count(conn: Connection[DictRow], table: str) -> int:
 
 
 def test_migrate_creates_tables_and_is_rerunnable(conn: Connection[DictRow]) -> None:
-    assert pending_migrations(conn) == [1]
-    assert apply_migrations(conn) == [1]
+    assert pending_migrations(conn) == [1, 2, 3, 4, 5]
+    assert apply_migrations(conn) == [1, 2, 3, 4, 5]
     assert apply_migrations(conn) == []
     assert pending_migrations(conn) == []
     tables = {
@@ -90,6 +90,7 @@ def test_migrate_creates_tables_and_is_rerunnable(conn: Connection[DictRow]) -> 
         "shipment_emails",
         "attachments",
         "sync_state",
+        "sync_status",
         "schema_migrations",
     } <= tables
 
@@ -101,6 +102,28 @@ def test_sync_state_roundtrip(repo: IngestionRepository) -> None:
     state = repo.get_sync_state("INBOX")
     assert state is not None
     assert (state.uidvalidity, state.last_uid) == (6, 0)
+
+
+def test_sync_status_keeps_last_success_after_error(
+    repo: IngestionRepository, reader: ShipmentRepository
+) -> None:
+    assert reader.get_sync_status() is None
+    repo.record_sync_result()
+    first = reader.get_sync_status()
+    assert first is not None
+    assert first.last_success_at is not None
+    assert first.last_error == ""
+
+    repo.record_sync_result("TimeoutError")
+    failed = reader.get_sync_status()
+    assert failed is not None
+    assert failed.last_success_at == first.last_success_at
+    assert failed.last_error == "TimeoutError"
+
+    repo.record_sync_result()
+    recovered = reader.get_sync_status()
+    assert recovered is not None
+    assert recovered.last_error == ""
 
 
 def test_ingest_is_idempotent(repo: IngestionRepository, conn: Connection[DictRow]) -> None:
@@ -125,6 +148,60 @@ def test_ingest_is_idempotent(repo: IngestionRepository, conn: Connection[DictRo
     assert stored == ["b" * 64]
     for table in ("emails", "email_sources", "shipments", "shipment_emails", "attachments"):
         assert _count(conn, table) == 1
+
+
+def test_reingest_fills_only_empty_body_html(
+    repo: IngestionRepository, reader: ShipmentRepository
+) -> None:
+    for uid, html in enumerate(["", "<b>mau</b>", "<i>khac</i>"], start=1):
+        parsed = _email().model_copy(update={"body_html": html})
+        repo.ingest_email(parsed, ["AE-49270"], "INBOX", 1, uid, lambda a: None)
+
+    detail = reader.get_shipment_detail("AE-49270")
+
+    assert detail is not None
+    assert [e.body_html for e in detail.emails] == ["<b>mau</b>"]
+
+
+def test_reingest_backfills_inline_images_once(
+    repo: IngestionRepository, reader: ShipmentRepository
+) -> None:
+    def image(sha: str, content_id: str = "") -> ParsedAttachment:
+        return ParsedAttachment(
+            filename="i.png",
+            content_type="image/png",
+            size_bytes=1,
+            sha256=sha * 64,
+            content=b"x",
+            content_id=content_id,
+        )
+
+    stored: list[str] = []
+    old = _email().model_copy(update={"attachments": [image("a")]})
+    new = _email().model_copy(update={"attachments": [image("a", "one"), image("b", "two")]})
+    for uid, mail in enumerate([old, new, new], start=1):
+        repo.ingest_email(mail, ["AE-49270"], "INBOX", 1, uid, lambda a: stored.append(a.sha256[0]))
+
+    detail = reader.get_shipment_detail("AE-49270")
+
+    assert detail is not None
+    assert [a.content_id for a in detail.emails[0].attachments] == ["one", "two"]
+    assert stored == ["a", "b"]
+
+
+def test_reingest_fills_missing_display_names(
+    repo: IngestionRepository, reader: ShipmentRepository
+) -> None:
+    named = _email().model_copy(
+        update={"from_name": "Ann", "to_names": ["Bob", ""], "cc_names": []}
+    )
+    for uid, mail in enumerate([_email(), named, _email()], start=1):
+        repo.ingest_email(mail, ["AE-49270"], "INBOX", 1, uid, lambda a: None)
+
+    detail = reader.get_shipment_detail("AE-49270")
+
+    assert detail is not None
+    assert (detail.emails[0].from_name, detail.emails[0].to_names) == ("Ann", ["Bob", ""])
 
 
 def test_same_email_two_folders_and_two_shipments(
@@ -206,9 +283,9 @@ def test_detail_order_nulls_last_and_attachments(
     detail = reader.get_shipment_detail("ae-49270")
 
     assert detail is not None
-    assert [e.subject for e in detail.emails] == ["early", "late", "undated"]
-    assert detail.emails[1].attachments[0].filename == "a.pdf"
-    assert detail.emails[0].to_addrs == ["b@x.com", "c@x.com"]
+    assert [e.subject for e in detail.emails] == ["late", "early", "undated"]
+    assert detail.emails[0].attachments[0].filename == "a.pdf"
+    assert detail.emails[1].to_addrs == ["b@x.com", "c@x.com"]
     assert reader.get_shipment_detail("AE-00000") is None
     summary = reader.list_shipments()[0]
     assert (summary.email_count, summary.attachment_count) == (3, 1)

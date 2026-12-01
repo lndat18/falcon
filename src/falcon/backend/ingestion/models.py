@@ -13,6 +13,7 @@ class ParsedAttachment(BaseModel):
     size_bytes: int
     sha256: str
     content: bytes = Field(repr=False)
+    content_id: str = ""  # bỏ dấu <>; rỗng nếu không có
 
 
 class ParsedEmail(BaseModel):
@@ -23,8 +24,12 @@ class ParsedEmail(BaseModel):
     from_addr: str
     to_addrs: list[str]
     cc_addrs: list[str]
+    from_name: str = ""
+    to_names: list[str] = Field(default_factory=list)  # cùng thứ tự với to_addrs
+    cc_names: list[str] = Field(default_factory=list)
     sent_at: datetime | None
     body_text: str = Field(repr=False)
+    body_html: str = Field(default="", repr=False)  # chưa lọc, không tin cậy
     attachments: list[ParsedAttachment]
 
 

@@ -2,19 +2,19 @@
 {% block title %}Shipments{% endblock %}
 {% block content %}
 <h1>Shipments</h1>
-<div class="muted">{{ shipments | length }} lô hàng{% if q %} khớp “{{ q }}”{% endif %}</div>
+<div class="muted">{{ shipments | length }} shipment{{ "" if shipments | length == 1 else "s" }}{% if q %} matching “{{ q }}”{% endif %}</div>
 <form class="search" method="get" action="/">
   <input type="search" name="q" value="{{ q }}" maxlength="64"
-         placeholder="Lọc theo mã, vd. AE-49312">
-  <button type="submit">Lọc</button>
-  {% if q %}<a href="/">Bỏ lọc</a>{% endif %}
+         placeholder="Filter by code, e.g. AE-49312">
+  <button type="submit">Filter</button>
+  {% if q %}<a href="/">Clear filter</a>{% endif %}
 </form>
 <div class="panel">
   <table>
     <thead>
       <tr>
-        <th>Mã</th><th class="num">Email</th><th class="num">File</th><th>Email đầu</th>
-        <th>Email mới nhất</th><th>Người gửi mới nhất</th><th>Tiêu đề mới nhất</th>
+        <th>Code</th><th class="num">Emails</th><th class="num">Files</th><th>First email</th>
+        <th>Latest email</th><th>Latest sender</th><th>Latest subject</th>
       </tr>
     </thead>
     <tbody>
@@ -31,8 +31,8 @@
     {% else %}
       <tr>
         <td colspan="7" class="muted">
-          {% if q %}Không có lô hàng nào khớp.{% else %}Chưa có dữ liệu. Chạy
-          <code>falcon sync</code> để lấy email.{% endif %}
+          {% if q %}No matching shipments.{% else %}No data yet. Run
+          <code>falcon sync</code> to fetch emails.{% endif %}
         </td>
       </tr>
     {% endfor %}

@@ -5,7 +5,7 @@ import logging
 import sys
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import cast
 
 import psycopg
@@ -97,19 +97,36 @@ def mail_peek(
 def _sync_once(
     database: DatabaseConfig, imap: ImapConfig, config: SyncConfig, full: bool = False
 ) -> bool:
-    """Chạy một lượt sync; trả True nếu thành công hoàn toàn."""
+    """Chạy một lượt sync, ghi kết quả vào `sync_status`; trả True nếu thành công hoàn toàn."""
     with make_dict_connection(database.database_url) as conn:
-        results = run_sync(
-            IngestionRepository(conn),
-            lambda: ImapClient(imap, since=config.since),
-            config.folders,
-            config.data_dir,
-            full,
-        )
-    if results is None:
-        return True
+        repository = IngestionRepository(conn)
+        try:
+            results = run_sync(
+                repository,
+                lambda: ImapClient(imap, since=config.since),
+                config.folders,
+                config.data_dir,
+                full,
+            )
+        except Exception as exc:
+            # Chỉ ghi kiểu lỗi: thông điệp có thể chứa mật khẩu hoặc nội dung mail.
+            with suppress(psycopg.Error):
+                repository.record_sync_result(type(exc).__name__)
+            raise
+        if results is None:
+            return True
+        repository.record_sync_result(_failures(results))
     _report(results)
     return all(result.ok for result in results)
+
+
+def _failures(results: list[FolderSyncResult]) -> str:
+    """Tóm tắt folder lỗi (tiếng Anh, hiện trên web); rỗng nếu mọi folder OK."""
+    return "; ".join(
+        f"{r.folder}: cannot open" if r.unavailable else f"{r.folder}: failed at UID {r.failed_uid}"
+        for r in results
+        if not r.ok
+    )
 
 
 def _report(results: list[FolderSyncResult]) -> None:
@@ -149,7 +166,12 @@ def sync(
 
 @app.command("web")
 def web(
-    port: int = typer.Option(8000, help="Cổng lắng nghe (luôn bind 127.0.0.1)."),
+    port: int = typer.Option(8000, help="Cổng lắng nghe."),
+    host: str = typer.Option(
+        "127.0.0.1",
+        help="Địa chỉ lắng nghe. Chỉ dùng 0.0.0.0 trong Docker, nơi compose giới hạn cổng "
+        "về 127.0.0.1 của máy: web chưa có đăng nhập.",
+    ),
 ) -> None:
     """Chạy web UI chỉ đọc."""
     with _friendly_errors():
@@ -164,7 +186,8 @@ def web(
     )
     pool = cast("ConnectionPool[Connection[DictRow]]", raw_pool)
     with raw_pool:
-        uvicorn.run(create_app(pool, config.data_dir), host="127.0.0.1", port=port)
+        web_app = create_app(pool, config.data_dir, config.interval_seconds)
+        uvicorn.run(web_app, host=host, port=port)
 
 
 if __name__ == "__main__":

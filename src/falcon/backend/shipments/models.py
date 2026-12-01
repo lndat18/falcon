@@ -2,7 +2,10 @@
 
 from datetime import datetime
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+# Loại ảnh web hiển thị được ngay trong thân mail. Không có SVG vì SVG chạy được script.
+INLINE_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/bmp", "image/webp"})
 
 
 class ShipmentSummary(BaseModel):
@@ -24,6 +27,7 @@ class AttachmentInfo(BaseModel):
     filename: str
     content_type: str
     size_bytes: int
+    content_id: str = ""
 
 
 class StoredAttachment(BaseModel):
@@ -31,6 +35,7 @@ class StoredAttachment(BaseModel):
 
     filename: str
     sha256: str
+    content_type: str = ""
 
 
 class EmailView(BaseModel):
@@ -43,9 +48,21 @@ class EmailView(BaseModel):
     from_addr: str
     to_addrs: list[str]
     cc_addrs: list[str]
+    from_name: str = ""
+    to_names: list[str] = Field(default_factory=list)
+    cc_names: list[str] = Field(default_factory=list)
     sent_at: datetime | None
     body_text: str
+    body_html: str = ""
     attachments: list[AttachmentInfo]
+
+
+class SyncStatus(BaseModel):
+    """Kết quả lượt sync gần nhất do worker ghi lại."""
+
+    last_attempt_at: datetime
+    last_success_at: datetime | None
+    last_error: str
 
 
 class ShipmentDetail(BaseModel):
