@@ -48,10 +48,24 @@ def test_email_document_rewrites_known_cid_only() -> None:
 
     document = email_document(html, [image], "http://host/inline/", "gray")
 
-    assert "img-src data: http://host/inline/" in document
+    assert "img-src data: https: http://host/inline/" in document
     assert '<img src="http://host/inline/9">' in document
     assert "<td background=http://host/inline/9>" in document
     assert '<img src="cid:missing"><p>cid:logo@x</p>' in document
+
+
+def test_email_document_allows_https_images_without_referrer_override() -> None:
+    html = (
+        '<META name="referrer" content="unsafe-url">'
+        '<img referrerPolicy="unsafe-url" src="https://x.test/a.png">'
+    )
+
+    document = email_document(html, [], "http://host/inline/", "gray")
+
+    assert "default-src 'none'" in document
+    assert '<meta name="referrer" content="no-referrer">' in document
+    assert '<x-META name="referrer"' in document
+    assert '<img data-referrerPolicy="unsafe-url" src="https://x.test/a.png">' in document
 
 
 @pytest.mark.parametrize(("tone", "color"), [("gray", "#eef2f2"), ("blue", "#dcebff")])

@@ -7,6 +7,7 @@ import os
 import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pytest
 from psycopg import Connection
@@ -16,7 +17,11 @@ from falcon.backend.ingestion.models import ParsedAttachment, ParsedEmail
 from falcon.backend.ingestion.repository import SYNC_LOCK_KEY, IngestionRepository
 from falcon.backend.shipments.repository import ShipmentRepository
 from falcon.backend.storage.connection import make_dict_connection
-from falcon.backend.storage.migrate import apply_migrations, pending_migrations
+from falcon.backend.storage.migrate import (
+    MIGRATIONS_DIR,
+    apply_migrations,
+    pending_migrations,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -73,8 +78,8 @@ def _count(conn: Connection[DictRow], table: str) -> int:
 
 
 def test_migrate_creates_tables_and_is_rerunnable(conn: Connection[DictRow]) -> None:
-    assert pending_migrations(conn) == [1, 2, 3, 4, 5]
-    assert apply_migrations(conn) == [1, 2, 3, 4, 5]
+    assert pending_migrations(conn) == [1, 2, 3, 4, 5, 6]
+    assert apply_migrations(conn) == [1, 2, 3, 4, 5, 6]
     assert apply_migrations(conn) == []
     assert pending_migrations(conn) == []
     tables = {
@@ -289,6 +294,52 @@ def test_detail_order_nulls_last_and_attachments(
     assert reader.get_shipment_detail("AE-00000") is None
     summary = reader.list_shipments()[0]
     assert (summary.email_count, summary.attachment_count) == (3, 1)
+
+
+def test_unread_until_marked_and_sent_mail_ignored(
+    repo: IngestionRepository, reader: ShipmentRepository, conn: Connection[DictRow]
+) -> None:
+    def ingest(message_id: str, folder: str, uid: int) -> None:
+        repo.ingest_email(_email(message_id), ["AE-49270"], folder, 1, uid, lambda a: None)
+
+    def unread() -> bool:
+        return reader.list_shipments()[0].has_unread
+
+    def newest_id() -> int:
+        row = conn.execute("SELECT max(id) AS id FROM emails").fetchone()
+        assert row is not None
+        return int(row["id"])
+
+    ingest("<1>", "INBOX", 1)
+    first = newest_id()
+    assert unread()
+
+    reader.mark_shipment_read("AE-49270", first)
+    assert not unread()
+
+    ingest("<sent>", "Sent Items", 1)
+    assert not unread()
+
+    ingest("<2>", "AE", 1)
+    assert unread()
+    reader.mark_shipment_read("AE-49270", first)  # trang cũ chưa hiển thị mail <2>
+    assert unread()
+
+    reader.mark_shipment_read("AE-49270", newest_id())
+    reader.mark_shipment_read("AE-49270", first)  # dấu không được lùi
+    assert not unread()
+
+
+def test_migration_marks_existing_mail_read(conn: Connection[DictRow], tmp_path: Path) -> None:
+    for path in MIGRATIONS_DIR.glob("00[1-5]_*.sql"):
+        (tmp_path / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    apply_migrations(conn, tmp_path)
+    ingestion = IngestionRepository(conn)
+    ingestion.ingest_email(_email(), ["AE-49270"], "INBOX", 1, 1, lambda a: None)
+
+    assert apply_migrations(conn) == [6]
+
+    assert ShipmentRepository(conn).list_shipments()[0].has_unread is False
 
 
 def test_get_attachment(

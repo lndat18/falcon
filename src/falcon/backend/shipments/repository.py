@@ -1,10 +1,11 @@
-"""SQL chỉ đọc: danh sách shipment, email của một shipment, file đính kèm."""
+"""SQL cho web: danh sách shipment, email, file đính kèm và dấu đã đọc."""
 
 from psycopg import Connection
 from psycopg.rows import DictRow
 
 from falcon.backend.shipments.models import (
     INLINE_IMAGE_TYPES,
+    SENT_FOLDERS,
     AttachmentInfo,
     EmailView,
     ShipmentDetail,
@@ -36,7 +37,7 @@ class ShipmentRepository:
             escaped = query.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
             pattern = f"%{escaped}%"
         rows = self._conn.execute(
-            "SELECT s.code, t.email_count, t.attachment_count, t.first_sent_at, "
+            "SELECT s.code, t.email_count, t.attachment_count, t.first_sent_at, t.has_unread, "
             "l.sent_at AS latest_sent_at, l.subject AS latest_subject, "
             "l.from_addr AS latest_from "
             "FROM shipments s CROSS JOIN LATERAL ("
@@ -50,13 +51,16 @@ class ShipmentRepository:
             # Không đếm ảnh nhúng đã hiện trong thân mail.
             "    AND NOT (a.content_id <> '' AND lower(a.content_type) = ANY(%s) "
             "    AND strpos(e.body_html, 'cid:' || a.content_id) > 0))), 0)"
-            "  ::bigint AS attachment_count "
+            "  ::bigint AS attachment_count, "
+            "  bool_or(e.id > s.last_read_email_id AND NOT EXISTS ("
+            "    SELECT 1 FROM email_sources es "
+            "    WHERE es.email_id = e.id AND es.folder = ANY(%s))) AS has_unread "
             "  FROM shipment_emails se JOIN emails e ON e.id = se.email_id "
             "  WHERE se.shipment_id = s.id"
             ") t "
             "WHERE s.code ILIKE %s ESCAPE '\\' "
             "ORDER BY l.sent_at DESC NULLS LAST, s.id DESC",
-            (sorted(INLINE_IMAGE_TYPES), pattern),
+            (sorted(INLINE_IMAGE_TYPES), sorted(SENT_FOLDERS), pattern),
         ).fetchall()
         return [ShipmentSummary(**row) for row in rows]
 
@@ -85,6 +89,22 @@ class ShipmentRepository:
         attachments = self._attachments_by_email([row["id"] for row in rows])
         emails = [EmailView(**row, attachments=attachments.get(row["id"], [])) for row in rows]
         return ShipmentDetail(code=shipment["code"], emails=emails)
+
+    def mark_shipment_read(self, code: str, last_email_id: int) -> None:
+        """Đánh dấu đã đọc mọi email của shipment tính đến `last_email_id`.
+
+        Args:
+            code: Mã shipment đã chuẩn hóa in hoa.
+            last_email_id: Id lớn nhất trong các email đã hiển thị. Không lấy max
+                từ DB để mail vừa sync xen giữa vẫn là chưa đọc.
+
+        """
+        # Dấu chỉ tiến lên: tab mở từ trước không làm mail đã đọc thành chưa đọc.
+        self._conn.execute(
+            "UPDATE shipments SET last_read_email_id = %s "
+            "WHERE code = %s AND last_read_email_id < %s",
+            (last_email_id, code, last_email_id),
+        )
 
     def get_attachment(self, attachment_id: int) -> StoredAttachment | None:
         """Lấy filename, sha256, content_type của attachment, `None` nếu không có."""

@@ -173,7 +173,7 @@ def web(
         "về 127.0.0.1 của máy: web chưa có đăng nhập.",
     ),
 ) -> None:
-    """Chạy web UI chỉ đọc."""
+    """Chạy web UI xem shipment và email."""
     with _friendly_errors():
         database, config = DatabaseConfig.from_env(), SyncConfig.from_env()
         with make_dict_connection(database.database_url) as conn:

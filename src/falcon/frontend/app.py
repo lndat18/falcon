@@ -1,4 +1,7 @@
-"""FastAPI app chỉ đọc: danh sách shipment, chi tiết shipment, tải file đính kèm."""
+"""FastAPI app: danh sách shipment, chi tiết shipment, tải file đính kèm.
+
+Chỉ ghi duy nhất một thứ vào DB: dấu đã đọc khi mở trang chi tiết.
+"""
 
 import re
 from datetime import UTC, datetime
@@ -109,7 +112,10 @@ def create_app(
         with pool.connection() as conn:
             repo = ShipmentRepository(conn)
             context = {"shipments": repo.list_shipments(q), "q": q}
-            return render(request, repo, "shipments.html", context)
+            response = render(request, repo, "shipments.html", context)
+        # Bấm Back từ trang chi tiết phải tải lại để cập nhật màu đã đọc.
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/shipments/{code}", response_class=HTMLResponse)
     def shipment_detail(request: Request, code: str) -> HTMLResponse:
@@ -118,7 +124,10 @@ def create_app(
             detail = repo.get_shipment_detail(code)
             if detail is None:
                 raise HTTPException(status_code=404, detail="Shipment not found")
-            return render(request, repo, "shipment_detail.html", {"shipment": detail})
+            response = render(request, repo, "shipment_detail.html", {"shipment": detail})
+            # Đánh dấu sau khi render xong: trang lỗi thì shipment vẫn là chưa đọc.
+            repo.mark_shipment_read(detail.code, max((e.id for e in detail.emails), default=0))
+            return response
 
     @app.get("/health")
     def health() -> JSONResponse:

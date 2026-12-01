@@ -39,6 +39,8 @@ class FakeRepo:
     last_query: str | None = None
     attachments: dict[int, StoredAttachment] = {}
     sync_status: SyncStatus | None = None
+    has_unread: bool = False
+    read_marks: list[tuple[str, int]] = []
 
     def __init__(self, conn: object) -> None:
         pass
@@ -54,6 +56,7 @@ class FakeRepo:
                 latest_from="a@x.com",
                 latest_sent_at=datetime(2026, 11, 23, 10, 0, tzinfo=UTC),
                 latest_subject=XSS,
+                has_unread=FakeRepo.has_unread,
             )
         ]
 
@@ -80,6 +83,9 @@ class FakeRepo:
             ],
         )
 
+    def mark_shipment_read(self, code: str, last_email_id: int) -> None:
+        FakeRepo.read_marks.append((code, last_email_id))
+
     def get_attachment(self, attachment_id: int) -> StoredAttachment | None:
         return FakeRepo.attachments.get(attachment_id)
 
@@ -98,6 +104,8 @@ def client(monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> TestClient:
     FakeRepo.attachments = {}
     FakeRepo.last_query = None
     FakeRepo.sync_status = None
+    FakeRepo.has_unread = False
+    FakeRepo.read_marks = []
     return TestClient(create_app(cast("Any", FakePool()), data_dir))
 
 
@@ -107,6 +115,25 @@ def test_index_lists_and_escapes(client: TestClient) -> None:
     assert "/shipments/AE-49270" in resp.text
     assert XSS not in resp.text
     assert "&lt;script&gt;" in resp.text
+
+
+@pytest.mark.parametrize("has_unread", [True, False])
+def test_index_marks_unread_rows(client: TestClient, has_unread: bool) -> None:
+    FakeRepo.has_unread = has_unread
+    resp = client.get("/")
+    assert ('<tr class="unread">' in resp.text) is has_unread
+    assert resp.headers["cache-control"] == "no-store"
+    assert FakeRepo.read_marks == []
+
+
+def test_detail_marks_shown_emails_read(client: TestClient) -> None:
+    client.get("/shipments/ae-49270")
+    assert FakeRepo.read_marks == [("AE-49270", 1)]
+
+
+def test_missing_shipment_marks_nothing(client: TestClient) -> None:
+    client.get("/shipments/AE-00000")
+    assert FakeRepo.read_marks == []
 
 
 def test_index_passes_query(client: TestClient) -> None:

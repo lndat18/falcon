@@ -13,6 +13,7 @@
       --text: light-dark(#1b1f24, #e6e8eb);
       --muted: light-dark(#667080, #99a2af);
       --accent: light-dark(#1d5fd1, #7aa8ff);
+      --alert: light-dark(#b3261e, #ff8a80);
       --mail-gray: light-dark(#eef2f2, #272b31);
       --mail-blue: light-dark(#dcebff, #1b3354);
     }
@@ -27,7 +28,7 @@
     a.brand img { display: block; }
     .sync { color: var(--muted); font-size: .85rem; }
     .sync::before { content: "●"; color: #2e9d5b; margin-right: .35rem; }
-    .sync-stale { color: light-dark(#b3261e, #ff8a80); font-weight: 600; }
+    .sync-stale { color: var(--alert); font-weight: 600; }
     .sync-stale::before { color: inherit; }
     main { max-width: 1200px; margin: 0 auto; padding: 1.2rem 1.5rem 3rem; }
     a { color: var(--accent); }
@@ -48,6 +49,7 @@
     .num { text-align: right; }
     .nowrap { white-space: nowrap; }
     .code { font-weight: 700; }
+    tr.unread .code a { color: var(--alert); }
     details.mail { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
                    margin-bottom: .6rem; overflow: hidden; }
     /* Màu header luân phiên giữa các mail; chữ phụ đậm hơn để dễ đọc trên nền màu. */

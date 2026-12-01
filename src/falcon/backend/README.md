@@ -4,9 +4,7 @@
 | --- | --- | --- | --- |
 | 1 | Lấy email theo mã shipment trong subject, ghi vào DB | `ingestion/` | Đã có |
 | 2 | Web hiển thị shipment và email | `../frontend/` | Đã có |
-| 3 | Gọi API LLM tổng hợp thông tin lô hàng | `extraction/` | Chưa làm |
-| 4 | Lưu kết quả tổng hợp để dùng lại | `shipment_info/` | Chưa làm |
-| 5 | AI agent check giá | `agent/` | Chưa làm |
+| 3 | AI agent: trích xuất thông tin lô hàng, check giá, book | `../agent/` | Đang xây |
 
 Phần dùng chung:
 
@@ -19,9 +17,9 @@ Phần dùng chung:
 ```
 ingestion ──ghi──> storage <──đọc── shipments <── frontend
                                         ^
-                                   extraction ──> shipment_info <── agent
+                                      agent
 ```
 
 - Các đầu việc trao đổi dữ liệu qua database, không gọi thẳng vào ruột của nhau.
-- `frontend` chỉ đọc, và đọc qua `shipments`.
+- `frontend` đọc qua `shipments`; thứ duy nhất nó ghi là dấu đã đọc, cũng qua `shipments`.
 - Bảng mới thì thêm file `storage/migrations/NNN_*.sql`; không sửa migration đã chạy.

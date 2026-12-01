@@ -11,11 +11,12 @@ from falcon.backend.shipments.models import INLINE_IMAGE_TYPES, AttachmentInfo, 
 
 _SIZE_UNITS = ("KB", "MB", "GB")
 
-# Đặt trước HTML của mail: chặn mọi tải từ xa (pixel theo dõi), link mở tab mới không gửi referrer.
+# Đặt trước HTML của mail: từ xa chỉ tải được ảnh `https` (như Foxmail, chấp nhận pixel theo dõi),
+# mọi thứ khác bị chặn; ảnh và link không gửi referrer.
 _MAIL_HEAD = (
     '<!doctype html><meta charset="utf-8">'
     '<meta http-equiv="Content-Security-Policy" '
-    """content="default-src 'none'; style-src 'unsafe-inline'; img-src data: {images}">"""
+    """content="default-src 'none'; style-src 'unsafe-inline'; img-src data: https: {images}">"""
     '<meta name="referrer" content="no-referrer">'
     '<base target="_blank">'
     "<style>:root{{color-scheme:light}}"
@@ -45,6 +46,13 @@ _CID_REFERENCE_RE = re.compile(
     r"""(?P<prefix>(?:\b(?:src|background)\s*=|url\()\s*["']?)cid:(?P<cid>[^"'\s>)]+)""",
     re.IGNORECASE,
 )
+# HTML mail có thể tự bật lại referrer (lộ URL chứa mã shipment cho server ảnh) bằng thẻ meta
+# hoặc thuộc tính `referrerpolicy`. Tên thẻ, tên thuộc tính không mã hóa entity được: đổi tên là đủ.
+_REFERRER_OVERRIDE_RE = re.compile(r"<(?=meta\b)|\b(?=referrerpolicy\s*=)", re.IGNORECASE)
+
+
+def _disable_referrer_override(match: re.Match[str]) -> str:
+    return "<x-" if match[0] == "<" else "data-"
 
 
 def email_document(
@@ -56,7 +64,8 @@ def email_document(
     """Bọc HTML của mail thành tài liệu cho `iframe srcdoc`.
 
     HTML không được lọc: an toàn nhờ iframe `sandbox` không có `allow-scripts`
-    và CSP chèn ở đầu tài liệu. Ảnh chỉ được tải từ `data:` và `image_base_url`.
+    và CSP chèn ở đầu tài liệu. Ảnh chỉ được tải từ `data:`, `https:` và
+    `image_base_url`. Thẻ `meta` và `referrerpolicy` của mail bị vô hiệu.
 
     Args:
         body_html: HTML gốc của mail (không tin cậy).
@@ -78,7 +87,8 @@ def email_document(
     quoted = (
         f"<style>{_QUOTED_HEADER_SELECTORS}{{background:{_TONE_COLORS[tone]}!important}}</style>"
     )
-    return head + quoted + _CID_REFERENCE_RE.sub(to_url, body_html)
+    body = _REFERRER_OVERRIDE_RE.sub(_disable_referrer_override, body_html)
+    return head + quoted + _CID_REFERENCE_RE.sub(to_url, body)
 
 
 def file_attachments(body_html: str, attachments: Sequence[AttachmentInfo]) -> list[AttachmentInfo]:
