@@ -51,11 +51,11 @@ src/falcon/
     storage/          # (đã có) PostgreSQL, migration, file đính kèm
     ingestion/        # (đã có) 1. IMAP -> DB theo mã shipment trong subject: ingestion_spec.md
     shipments/        # (đã có) truy vấn đọc shipment/email
-    extraction/       # 3. gọi API LLM tổng hợp thông tin lô hàng
-    shipment_info/    # 4. lưu kết quả tổng hợp; chỉ chạy lại khi được yêu cầu hoặc lần đầu
-    agent/            # 5. AI agent check giá (mapping, adapter từng portal, so sánh, book)
-  frontend/           # (đã có) 2. web UI chỉ đọc
+  frontend/           # (đã có) 2. web UI xem mail (chỉ ghi dấu đã đọc)
+  agent/              # (đang xây) AI agent: trích xuất thông tin lô hàng, check giá, so sánh, book
 ```
+
+`agent` đọc dữ liệu qua `backend`; `backend` và `frontend` không import `agent`.
 
 Giao diện adapter thống nhất cho mọi portal: `get_quote(QuoteRequest) -> list[Quote]` và `book(Quote) -> Booking`.
 Schema chuẩn: `Shipment` (ngày gửi, origin, destination) + `items[]` + `accessorials` (pickup/delivery) + `insurance`. Spec form cũ có trong git history (`docs/spec_form.md`, `docs/spec_get_data.md`, commit `195862a`).

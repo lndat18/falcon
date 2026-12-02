@@ -5,6 +5,7 @@ from psycopg.rows import DictRow
 
 from falcon.backend.shipments.models import (
     INLINE_IMAGE_TYPES,
+    SENT_FOLDERS,
     AttachmentInfo,
     EmailView,
     ShipmentDetail,
@@ -46,7 +47,9 @@ class ShipmentRepository:
             "  ORDER BY e.sent_at DESC NULLS LAST, e.id DESC LIMIT 1"
             ") l CROSS JOIN LATERAL ("
             "  SELECT count(*) AS email_count, min(e.sent_at) AS first_sent_at, "
-            "  count(*) FILTER (WHERE e.read_at IS NULL)::bigint AS unread_count, "
+            "  count(*) FILTER (WHERE e.read_at IS NULL AND NOT EXISTS ("
+            "    SELECT 1 FROM email_sources es "
+            "    WHERE es.email_id = e.id AND es.folder = ANY(%s)))::bigint AS unread_count, "
             "  coalesce(sum((SELECT count(*) FROM attachments a WHERE a.email_id = e.id "
             # Không đếm ảnh nhúng đã hiện trong thân mail.
             "    AND NOT (a.content_id <> '' AND lower(a.content_type) = ANY(%s) "
@@ -57,7 +60,7 @@ class ShipmentRepository:
             ") t "
             "WHERE s.code ILIKE %s ESCAPE '\\' "
             "ORDER BY l.sent_at DESC NULLS LAST, s.id DESC",
-            (sorted(INLINE_IMAGE_TYPES), pattern),
+            (sorted(SENT_FOLDERS), sorted(INLINE_IMAGE_TYPES), pattern),
         ).fetchall()
         return [ShipmentSummary(**row) for row in rows]
 
@@ -79,10 +82,12 @@ class ShipmentRepository:
         rows = self._conn.execute(
             "SELECT e.id, e.subject, e.from_addr, e.to_addrs, e.cc_addrs, e.sent_at, "
             "e.body_text, e.body_html, e.from_name, e.to_names, e.cc_names, "
-            "(e.read_at IS NOT NULL) AS is_read "
+            "(e.read_at IS NOT NULL OR EXISTS ("
+            "  SELECT 1 FROM email_sources es "
+            "  WHERE es.email_id = e.id AND es.folder = ANY(%s))) AS is_read "
             "FROM shipment_emails se JOIN emails e ON e.id = se.email_id "
             "WHERE se.shipment_id = %s ORDER BY e.sent_at DESC NULLS LAST, e.id DESC",
-            (shipment["id"],),
+            (sorted(SENT_FOLDERS), shipment["id"]),
         ).fetchall()
         attachments = self._attachments_by_email([row["id"] for row in rows])
         emails = [EmailView(**row, attachments=attachments.get(row["id"], [])) for row in rows]

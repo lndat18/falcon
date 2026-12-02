@@ -1,6 +1,6 @@
 # Tracking: đồng bộ email Foxmail (IMAP) vào PostgreSQL, xem theo shipment
 
-Trạng thái: Approved (2026-11-23); cập nhật cấu trúc và hành vi sync/web ngày 2026-11-30
+Trạng thái: Approved (2026-11-23); cập nhật cấu trúc và hành vi sync/web ngày 2026-11-30; thêm dấu chưa đọc ngày 2026-12-01
 
 ## 1. Mục tiêu & phạm vi
 
@@ -8,7 +8,7 @@ Xây hệ thống đơn giản để **track từng shipment**, trong mỗi ship
 
 - Foxmail chỉ là client. Nguồn dữ liệu là mailbox IONOS đọc qua **IMAP** (`imap.ionos.com:993` SSL, theo tab Server trong Foxmail). Dùng `ingestion/imap_client.py` (chỉ đọc, `BODY.PEEK`).
 - Một **sync worker** định kỳ kéo mail mới, nhận diện shipment ID, lưu vào **PostgreSQL** cài trên máy này.
-- Một **web UI tối giản** (chỉ đọc):
+- Một **web UI tối giản** (chỉ đọc mail; chỉ ghi dấu đã đọc của chính nó):
   - Trang danh sách: mỗi hàng là một shipment (vd. `AE-49270`).
   - Bấm vào một hàng: trang chi tiết liệt kê các email của shipment đó (như danh sách mail trong Foxmail).
 - Trọng tâm là backend: sync đúng, idempotent, không mất mail. UI chỉ đủ để xem.
@@ -23,7 +23,7 @@ Tiêu chí hoàn thành: xem mục 9.
 - Không tìm shipment ID trong thân thư hoặc nội dung file đính kèm (xem mục 10).
 - Không IMAP IDLE, không hàng đợi/Celery, không async.
 - Không đăng nhập/phân quyền cho web (chỉ bind `127.0.0.1`), không phân trang, không JS framework.
-- Không tải nội dung từ xa trong mail (tracking pixel).
+- Không tải nội dung từ xa trong mail, trừ ảnh `https` (xem mục 7; đổi ngày 2026-12-01).
 - Không lưu file `.eml` gốc; không tải lại file đính kèm quá lớn có chính sách riêng.
 - Không ORM, không Alembic.
 
@@ -88,7 +88,8 @@ Một email có thể xuất hiện ở nhiều folder (Foxmail copy/move) và c
 shipments(
   id bigserial PK,
   code text UNIQUE NOT NULL,            -- 'AE-49270' (chuẩn hóa in hoa)
-  created_at timestamptz NOT NULL DEFAULT now()
+  created_at timestamptz NOT NULL DEFAULT now(),
+  last_read_email_id bigint NOT NULL DEFAULT 0  -- dấu đã đọc của web (migration 006)
 )
 
 emails(
@@ -137,7 +138,7 @@ sync_status(                            -- một dòng (id = 1), migration 005
 schema_migrations(version int PRIMARY KEY, applied_at timestamptz NOT NULL DEFAULT now())
 ```
 
-Index: `shipment_emails(email_id)`, `emails(sent_at)`, `attachments(email_id)`.
+Index: `shipment_emails(email_id)`, `emails(sent_at)`, `attachments(email_id)`, `email_sources(email_id)`.
 
 Bên cạnh đó: file đính kèm trùng nội dung (cùng sha256) dùng chung một file trên đĩa.
 
@@ -167,14 +168,15 @@ Ghi file đính kèm: ghi ra file tạm rồi `rename` sang `<sha256>` (atomic);
 
 ## 7. Web UI
 
-Chỉ đọc, bind `127.0.0.1` (trong Docker bind `0.0.0.0` nhưng compose chỉ mở cổng trên `127.0.0.1` của máy), hàm route đồng bộ (`def`, không `async`). Lệnh `falcon web`. Toàn bộ chữ trên giao diện và thông báo lỗi HTTP dùng tiếng Anh.
+Không sửa mail, bind `127.0.0.1` (trong Docker bind `0.0.0.0` nhưng compose chỉ mở cổng trên `127.0.0.1` của máy), hàm route đồng bộ (`def`, không `async`). Lệnh `falcon web`. Toàn bộ chữ trên giao diện và thông báo lỗi HTTP dùng tiếng Anh.
 
 - `GET /`: bảng shipment, sắp theo mail mới nhất giảm dần. Cột: code, số email, số file đính kèm, thời điểm email đầu và mới nhất, người gửi và subject mới nhất. Ô lọc `?q=` khớp một phần `code`.
+- Chưa đọc: mã shipment ở `/` màu đỏ (thay vì xanh) khi có email `id > shipments.last_read_email_id` không nằm trong folder `Sent Items`. Mở `/shipments/{code}` đặt dấu bằng id lớn nhất đã hiển thị (chỉ tăng). Dấu dùng chung cho mọi người xem web, độc lập với trạng thái đã đọc của mail server. Migration 006 coi mail đã có là đã đọc. `/` trả `Cache-Control: no-store`.
 - `GET /shipments/{code}`: danh sách email mới nhất ở trên (`sent_at DESC NULLS LAST, id DESC`), email đầu mở sẵn. Mỗi email: ngày, from, subject; bấm mở `<details>` để xem header kiểu Foxmail (From, To, Cc dạng `Tên<địa chỉ>`, Time đầy đủ; không hiện Size), rồi danh sách file đính kèm, rồi nội dung. Ảnh nhúng đã hiện trong thân mail không liệt kê và không tính vào số file. Code không tồn tại → 404.
 - Ngày giờ hiển thị theo múi giờ của máy chạy web (trong Docker: biến `TZ`, mặc định `America/New_York`).
 - `GET /view/{id}`: bấm tên file mở tab mới. PDF, ảnh raster và text (xét theo đuôi file) trả `inline` kèm `nosniff` (trừ PDF còn kèm CSP sandbox); loại khác tải về như `/attachments/{id}`. Không bao giờ trả inline HTML, SVG, XML.
 - `GET /attachments/{id}`: `FileResponse` từ `DATA_DIR/attachments/<sha256>` với `Content-Disposition: attachment` và tên file đã làm sạch. Không tồn tại → 404.
-- Jinja2 autoescape bật. Mail có `body_html` hiển thị giữ màu/định dạng trong `<iframe srcdoc>` với `sandbox` **không có** `allow-scripts` / `allow-forms`, kèm CSP `default-src 'none'; style-src 'unsafe-inline'; img-src data: <origin>/inline/`. Không chèn HTML mail trực tiếp vào trang.
+- Jinja2 autoescape bật. Mail có `body_html` hiển thị giữ màu/định dạng trong `<iframe srcdoc>` với `sandbox` **không có** `allow-scripts` / `allow-forms`, kèm CSP `default-src 'none'; style-src 'unsafe-inline'; img-src data: https: <origin>/inline/`. Ảnh `https` từ server ngoài tự tải như trong Foxmail: chấp nhận người gửi biết mail được mở, lúc nào và từ IP nào. Không gửi referrer; thẻ `meta` và `referrerpolicy` trong HTML mail bị vô hiệu. Ảnh `http` vẫn bị chặn. Không chèn HTML mail trực tiếp vào trang.
 - `cid:` trong HTML được đổi thành `/inline/{id}` của file cùng email. Route này chỉ trả PNG, JPEG, GIF, BMP, WebP (không SVG), loại khác → 404.
 - Header của các mail có hai màu luân phiên (đếm từ mail cũ nhất). Khối header trích dẫn trong thân HTML (Foxmail, Outlook) dùng cùng màu với mail chứa nó.
 - Header mọi trang hiện lần sync thành công gần nhất (`Synced 5 min ago`); đỏ khi chưa sync lần nào, lượt gần nhất có lỗi, hoặc quá `max(3 × SYNC_INTERVAL_SECONDS, 15 phút)` không thành công.

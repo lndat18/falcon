@@ -7,6 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field
 # Loại ảnh web hiển thị được ngay trong thân mail. Không có SVG vì SVG chạy được script.
 INLINE_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/bmp", "image/webp"})
 
+# Mail nằm trong các folder này là mail mình gửi đi, không bao giờ tính là "chưa đọc".
+SENT_FOLDERS = frozenset({"Sent Items"})
+
 
 class ShipmentSummary(BaseModel):
     """Một hàng ở trang danh sách shipment."""

@@ -39,6 +39,7 @@ class FakeRepo:
     last_query: str | None = None
     attachments: dict[int, StoredAttachment] = {}
     sync_status: SyncStatus | None = None
+    unread_count: int = 0
 
     def __init__(self, conn: object) -> None:
         pass
@@ -54,6 +55,7 @@ class FakeRepo:
                 latest_from="a@x.com",
                 latest_sent_at=datetime(2026, 11, 23, 10, 0, tzinfo=UTC),
                 latest_subject=XSS,
+                unread_count=FakeRepo.unread_count,
             )
         ]
 
@@ -98,6 +100,7 @@ def client(monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> TestClient:
     FakeRepo.attachments = {}
     FakeRepo.last_query = None
     FakeRepo.sync_status = None
+    FakeRepo.unread_count = 0
     return TestClient(create_app(cast("Any", FakePool()), data_dir))
 
 
@@ -107,6 +110,15 @@ def test_index_lists_and_escapes(client: TestClient) -> None:
     assert "/shipments/AE-49270" in resp.text
     assert XSS not in resp.text
     assert "&lt;script&gt;" in resp.text
+
+
+@pytest.mark.parametrize("unread_count", [3, 0])
+def test_index_marks_unread_rows(client: TestClient, unread_count: int) -> None:
+    FakeRepo.unread_count = unread_count
+    resp = client.get("/")
+    assert ('class="code-unread"' in resp.text) is bool(unread_count)
+    assert ('class="unread-badge"' in resp.text) is bool(unread_count)
+    assert resp.headers["cache-control"] == "no-store"
 
 
 def test_index_passes_query(client: TestClient) -> None:

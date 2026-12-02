@@ -114,7 +114,10 @@ def create_app(
         with pool.connection() as conn:
             repo = ShipmentRepository(conn)
             context = {"shipments": repo.list_shipments(q), "q": q}
-            return render(request, repo, "shipments.html", context)
+            response = render(request, repo, "shipments.html", context)
+        # Bấm Back từ trang chi tiết phải tải lại để cập nhật màu đã đọc.
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/shipments/{code}", response_class=HTMLResponse)
     def shipment_detail(request: Request, code: str) -> HTMLResponse:
