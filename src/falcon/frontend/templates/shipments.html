@@ -20,7 +20,7 @@
     <tbody>
     {% for s in shipments %}
       <tr>
-        <td class="nowrap code"><a href="/shipments/{{ s.code | urlencode }}">{{ s.code }}</a></td>
+        <td class="nowrap code"><a {% if s.unread_count %}class="code-unread" {% endif %}href="/shipments/{{ s.code | urlencode }}">{{ s.code }}</a>{% if s.unread_count %}<span class="unread-badge" title="Unread emails">{{ s.unread_count }}</span>{% endif %}</td>
         <td class="num">{{ s.email_count }}</td>
         <td class="num">{{ s.attachment_count }}</td>
         <td class="nowrap">{{ s.first_sent_at | datetime }}</td>

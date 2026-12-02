@@ -2,12 +2,17 @@
 
 import re
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from html import escape, unescape
 from typing import Literal, NamedTuple
 from urllib.parse import unquote
 
-from falcon.backend.shipments.models import INLINE_IMAGE_TYPES, AttachmentInfo, SyncStatus
+from falcon.backend.shipments.models import (
+    INLINE_IMAGE_TYPES,
+    AttachmentInfo,
+    EmailView,
+    SyncStatus,
+)
 
 _SIZE_UNITS = ("KB", "MB", "GB")
 
@@ -222,3 +227,57 @@ def _ago(age: timedelta) -> str:
     if minutes < 48 * 60:
         return f"{minutes // 60} h ago"
     return f"{minutes // (24 * 60)} days ago"
+
+
+class DayGroup(NamedTuple):
+    """Các email cùng một ngày (giờ local của máy chạy web) ở khung trái."""
+
+    label: str
+    emails: list[EmailView]
+
+
+def _local_date(value: datetime | None) -> date | None:
+    return value.astimezone().date() if value else None
+
+
+def _day_label(day: date | None, today: date) -> str:
+    if day is None:
+        return "No date"
+    if day == today:
+        return "Today"
+    if day == today - timedelta(days=1):
+        return "Yesterday"
+    return day.strftime("%d/%m/%Y")
+
+
+def group_emails_by_day(emails: Sequence[EmailView], today: date) -> list[DayGroup]:
+    """Nhóm email liên tiếp theo ngày gửi, giữ nguyên thứ tự đầu vào.
+
+    Args:
+        emails: Email đã sắp mới nhất trước.
+        today: Ngày hiện tại (local) để đặt nhãn Today/Yesterday.
+
+    Returns:
+        Danh sách nhóm; nhãn dạng `Today (3 message)`. Mail thiếu ngày vào nhóm `No date`.
+
+    """
+    days: list[tuple[date | None, list[EmailView]]] = []
+    for email in emails:
+        day = _local_date(email.sent_at)
+        if days and days[-1][0] == day:
+            days[-1][1].append(email)
+        else:
+            days.append((day, [email]))
+    return [
+        DayGroup(f"{_day_label(day, today)} ({len(group)} message)", group) for day, group in days
+    ]
+
+
+def format_row_time(value: datetime | None, today: date) -> str:
+    """Giờ `HH:MM` nếu gửi hôm nay hoặc hôm qua, còn lại là ngày `dd/mm/yyyy`."""
+    day = _local_date(value)
+    if day is None:
+        return "—"
+    if day in (today, today - timedelta(days=1)):
+        return value.astimezone().strftime("%H:%M") if value else "—"
+    return day.strftime("%d/%m/%Y")

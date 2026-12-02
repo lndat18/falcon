@@ -1,13 +1,14 @@
-"""FastAPI app chỉ đọc: danh sách shipment, chi tiết shipment, tải file đính kèm."""
+"""FastAPI app: danh sách shipment, chi tiết shipment, tải file đính kèm."""
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi import Path as PathParam
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from psycopg import Connection
@@ -26,7 +27,9 @@ from falcon.frontend.formatting import (
     file_extension,
     format_datetime,
     format_full_datetime,
+    format_row_time,
     format_size,
+    group_emails_by_day,
     stale_after,
 )
 
@@ -91,10 +94,12 @@ def create_app(
         email_document=email_document,
         display_name=display_name,
         file_extension=file_extension,
+        row_time=format_row_time,
     )
     templates.env.globals.update(
         contacts=contacts,
         file_attachments=file_attachments,
+        group_emails_by_day=group_emails_by_day,
         viewable_extensions=frozenset(_VIEWABLE_TYPES),
     )
 
@@ -118,7 +123,22 @@ def create_app(
             detail = repo.get_shipment_detail(code)
             if detail is None:
                 raise HTTPException(status_code=404, detail="Shipment not found")
-            return render(request, repo, "shipment_detail.html", {"shipment": detail})
+            return render(
+                request, repo, "shipment_detail.html", {"shipment": detail, "today": date.today()}
+            )
+
+    @app.post("/emails/{email_id}/read", status_code=204)
+    def mark_email_read(email_id: AttachmentId) -> Response:
+        with pool.connection() as conn:
+            ShipmentRepository(conn).mark_email_read(email_id)
+        return Response(status_code=204)
+
+    @app.post("/shipments/{code}/read")
+    def mark_shipment_read(code: str) -> RedirectResponse:
+        with pool.connection() as conn:
+            if not ShipmentRepository(conn).mark_shipment_read(code):
+                raise HTTPException(status_code=404, detail="Shipment not found")
+        return RedirectResponse(f"/shipments/{quote(code)}", status_code=303)
 
     @app.get("/health")
     def health() -> JSONResponse:

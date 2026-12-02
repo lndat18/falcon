@@ -18,6 +18,7 @@ class ShipmentSummary(BaseModel):
     latest_sent_at: datetime | None
     latest_subject: str
     latest_from: str
+    unread_count: int = 0
 
 
 class AttachmentInfo(BaseModel):
@@ -55,6 +56,7 @@ class EmailView(BaseModel):
     body_text: str
     body_html: str = ""
     attachments: list[AttachmentInfo]
+    is_read: bool = True
 
 
 class SyncStatus(BaseModel):

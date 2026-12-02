@@ -1,5 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ shipment.code }}{% endblock %}
+{% block body_class %}fill{% endblock %}
+{% block main_class %}fill{% endblock %}
 {% block content %}
 {% macro recipients(label, people) %}
 <dt>{{ label }}:</dt>
@@ -9,81 +11,126 @@
   {% else %}—{% endfor %}
 </dd>
 {% endmacro %}
-<p><a href="/">&larr; All shipments</a></p>
-<h1>{{ shipment.code }}</h1>
 {% set email_total = shipment.emails | length %}
-{% set totals = namespace(files=0) %}
-{% for e in shipment.emails %}
-  {% set totals.files = totals.files + file_attachments(e.body_html, e.attachments) | length %}
-{% endfor %}
-{% set file_total = totals.files %}
-<p class="muted">
-  {{ email_total }} email{{ "" if email_total == 1 else "s" }} ·
-  {{ file_total }} attachment{{ "" if file_total == 1 else "s" }} ·
-  newest first
-</p>
-{% for e in shipment.emails %}
-{# Đếm từ mail cũ nhất để mail mới đến không làm đổi màu các mail cũ. #}
-{% set tone = "gray" if loop.revindex is odd else "blue" %}
-{% set files = file_attachments(e.body_html, e.attachments) %}
-<details class="mail mail-{{ tone }}"
-         {%- if loop.first %} open{% endif %}>
-  <summary>
-    <span class="mail-head">
-      <span class="muted">{{ e.sent_at | datetime }}</span>
-      <span>{{ e.from_name | display_name(e.from_addr) }}</span>
-      {% if files %}<span class="muted">📎 {{ files | length }}</span>{% endif %}
-    </span>
-    <span class="mail-subject">{{ e.subject }}</span>
-  </summary>
-  <div class="mail-body">
-    <dl>
-      {{ recipients("From", contacts([e.from_addr], [e.from_name]) if e.from_addr else []) }}
-      {{ recipients("To", contacts(e.to_addrs, e.to_names)) }}
-      {% if e.cc_addrs %}{{ recipients("Cc", contacts(e.cc_addrs, e.cc_names)) }}{% endif %}
-      <dt>Time:</dt><dd>{{ e.sent_at | full_datetime }}</dd>
-    </dl>
-    {% if files %}
-    <ul class="files">
-      {% for a in files %}
-      {% set ext = a.filename | file_extension %}
-      <li>
-        <a class="file" href="/view/{{ a.id }}" target="_blank" rel="noopener">
-          <span class="badge badge-{{ ext }}">{{ ext[:4] or "file" }}</span>
-          {{ a.filename or "(unnamed)" }}</a>
-        <span class="muted">({{ a.size_bytes | filesize }})</span>
-        {% if ext in viewable_extensions %}
-        <a class="save" href="/attachments/{{ a.id }}">Download</a>
-        {% else %}<span class="muted">· downloads</span>{% endif %}
-      </li>
+{% set unread_total = shipment.emails | rejectattr("is_read") | list | length %}
+<div class="topbar">
+  <a href="/">&larr; All shipments</a>
+  <h1>{{ shipment.code }}</h1>
+  <span class="muted">{{ email_total }} email{{ "" if email_total == 1 else "s" }}
+    · <strong id="unread-total" style="color: var(--unread)">{{ (unread_total ~ " unread") if unread_total }}</strong></span>
+  <form id="mark-all" method="post" action="/shipments/{{ shipment.code | urlencode }}/read"
+        {%- if not unread_total %} hidden{% endif %}>
+    <button type="submit">Mark all as read</button>
+  </form>
+</div>
+<div class="split">
+  <nav class="mail-list" aria-label="Emails">
+    {% for group in group_emails_by_day(shipment.emails, today) %}
+    <details class="day" open>
+      <summary>{{ group.label }}</summary>
+      {% for e in group.emails %}
+      {% set files = file_attachments(e.body_html, e.attachments) %}
+      <a class="row{{ " unread" if not e.is_read }}" href="#email-{{ e.id }}"
+         data-email-id="{{ e.id }}" data-read="{{ 1 if e.is_read else 0 }}">
+        <span class="row-top">
+          <span class="row-from">{{ e.from_name | display_name(e.from_addr) }}</span>
+          <span class="row-time">{% if files %}📎 {% endif %}{{ e.sent_at | row_time(today) }}</span>
+        </span>
+        <span class="row-subject">{{ e.subject }}</span>
+      </a>
       {% endfor %}
-    </ul>
-    {% endif %}
-    {% if e.body_html %}
-    {# Tuyệt đối không thêm allow-scripts: cùng allow-same-origin sẽ mất cách ly. #}
-    <iframe class="body-html" title="Email content"
-            sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
-            srcdoc="{{ e.body_html
-                    | email_document(e.attachments, request.base_url ~ "inline/", tone) }}"></iframe>
+    </details>
     {% else %}
-    <pre class="body">{{ e.body_text }}</pre>
-    {% endif %}
-  </div>
-</details>
-{% endfor %}
+    <p class="muted empty">No emails.</p>
+    {% endfor %}
+  </nav>
+  <section class="reader">
+    {% for e in shipment.emails %}
+    {% set files = file_attachments(e.body_html, e.attachments) %}
+    <article class="pane" data-email-id="{{ e.id }}" hidden>
+      <div class="pane-head">
+        <h2>{{ e.subject }}</h2>
+        <dl>
+          {{ recipients("From", contacts([e.from_addr], [e.from_name]) if e.from_addr else []) }}
+          <dt>Time:</dt><dd>{{ e.sent_at | full_datetime }}
+            <button type="button" class="toggle" aria-expanded="false">Show Detail</button></dd>
+          <div class="detail" hidden>
+            {{ recipients("To", contacts(e.to_addrs, e.to_names)) }}
+            {% if e.cc_addrs %}{{ recipients("Cc", contacts(e.cc_addrs, e.cc_names)) }}{% endif %}
+          </div>
+        </dl>
+        {% if files %}
+        <ul class="files">
+          {% for a in files %}
+          {% set ext = a.filename | file_extension %}
+          <li>
+            <a class="file" href="/view/{{ a.id }}" target="_blank" rel="noopener">
+              <span class="badge badge-{{ ext }}">{{ ext[:4] or "file" }}</span>
+              {{ a.filename or "(unnamed)" }}</a>
+            <span class="muted">({{ a.size_bytes | filesize }})</span>
+            {% if ext in viewable_extensions %}
+            <a class="save" href="/attachments/{{ a.id }}">Download</a>
+            {% else %}<span class="muted">· downloads</span>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+      {% if e.body_html %}
+      {# Tuyệt đối không thêm allow-scripts: cùng allow-same-origin sẽ mất cách ly.
+         Thân mail để ở data-srcdoc, chỉ gán srcdoc khi mail được chọn (không nạp 50 iframe). #}
+      <iframe class="body-html" title="Email content"
+              sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+              data-srcdoc="{{ e.body_html
+                      | email_document(e.attachments, request.base_url ~ "inline/", "gray") }}"></iframe>
+      {% else %}
+      <pre class="body">{{ e.body_text }}</pre>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </section>
+</div>
 <script>
-  // Cho khung mail cao bằng nội dung; mail đang gập thì đo lại khi được mở.
-  function fit(frame) {
-    const root = frame.contentDocument?.documentElement;
-    if (!root || !frame.offsetWidth) return;
-    frame.style.height = "0";
-    const scrollbar = root.scrollWidth > root.clientWidth ? 20 : 0;
-    frame.style.height = `${root.scrollHeight + scrollbar + 2}px`;
+  const rows = [...document.querySelectorAll("a.row")];
+  const panes = [...document.querySelectorAll("article.pane")];
+
+  function updateUnread() {
+    const left = document.querySelectorAll("a.row.unread").length;
+    document.getElementById("unread-total").textContent = left ? `${left} unread` : "";
+    document.getElementById("mark-all").hidden = left === 0;
   }
-  for (const frame of document.querySelectorAll("iframe.body-html")) {
-    frame.addEventListener("load", () => fit(frame));
-    frame.closest("details").addEventListener("toggle", () => fit(frame));
-    fit(frame);
+  // Chỉ mail được chọn mới bị đánh dấu đã đọc; mất màu đỏ ngay, lỗi mạng không làm hỏng UI.
+  function markRead(row) {
+    if (row.dataset.read === "1") return;
+    row.dataset.read = "1";
+    row.classList.remove("unread");
+    fetch(`/emails/${row.dataset.emailId}/read`, { method: "POST" }).catch(() => {});
+    updateUnread();
   }
+  function select(id) {
+    const row = rows.find((r) => r.dataset.emailId === id) ?? rows[0];
+    if (!row) return;
+    for (const r of rows) r.classList.toggle("selected", r === row);
+    for (const pane of panes) {
+      const active = pane.dataset.emailId === row.dataset.emailId;
+      pane.hidden = !active;
+      const frame = pane.querySelector("iframe.body-html");
+      if (active && frame && !frame.srcdoc) frame.srcdoc = frame.dataset.srcdoc;
+    }
+    row.closest("details").open = true;
+    row.scrollIntoView({ block: "nearest" });
+    markRead(row);
+  }
+  const fromHash = () => select(location.hash.replace(/^#email-/, ""));
+  window.addEventListener("hashchange", fromHash);
+  document.querySelector(".reader").addEventListener("click", (event) => {
+    const button = event.target.closest("button.toggle");
+    if (!button) return;
+    const detail = button.closest("dl").querySelector(".detail");
+    detail.hidden = !detail.hidden;
+    button.textContent = detail.hidden ? "Show Detail" : "Hide Detail";
+    button.setAttribute("aria-expanded", String(!detail.hidden));
+  });
+  fromHash();
 </script>
 {% endblock %}

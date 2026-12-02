@@ -1,8 +1,8 @@
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 import pytest
 
-from falcon.backend.shipments.models import AttachmentInfo, SyncStatus
+from falcon.backend.shipments.models import AttachmentInfo, EmailView, SyncStatus
 from falcon.frontend.formatting import (
     MailTone,
     contacts,
@@ -12,7 +12,9 @@ from falcon.frontend.formatting import (
     file_extension,
     format_datetime,
     format_full_datetime,
+    format_row_time,
     format_size,
+    group_emails_by_day,
     stale_after,
 )
 
@@ -133,3 +135,53 @@ def test_describe_sync_shows_last_error() -> None:
 def test_stale_after_is_at_least_15_minutes() -> None:
     assert stale_after(60) == timedelta(minutes=15)
     assert stale_after(600) == timedelta(minutes=30)
+
+
+def _email(email_id: int, sent_at: datetime | None) -> EmailView:
+    return EmailView(
+        id=email_id,
+        subject="s",
+        from_addr="a@x.com",
+        to_addrs=[],
+        cc_addrs=[],
+        sent_at=sent_at,
+        body_text="",
+        attachments=[],
+    )
+
+
+def _local(year: int, month: int, day: int, hour: int = 12) -> datetime:
+    return datetime(year, month, day, hour).astimezone()
+
+
+def test_group_emails_by_day_labels_and_order() -> None:
+    today = date(2026, 12, 2)
+    emails = [
+        _email(1, _local(2026, 12, 2, 9)),
+        _email(2, _local(2026, 12, 2, 8)),
+        _email(3, _local(2026, 12, 1)),
+        _email(4, _local(2026, 11, 30)),
+        _email(5, None),
+    ]
+
+    groups = group_emails_by_day(emails, today)
+
+    assert [g.label for g in groups] == [
+        "Today (2 message)",
+        "Yesterday (1 message)",
+        "30/11/2026 (1 message)",
+        "No date (1 message)",
+    ]
+    assert [e.id for e in groups[0].emails] == [1, 2]
+
+
+def test_group_emails_by_day_empty() -> None:
+    assert group_emails_by_day([], date(2026, 12, 2)) == []
+
+
+def test_format_row_time() -> None:
+    today = date(2026, 12, 2)
+    assert format_row_time(_local(2026, 12, 2, 9), today) == "09:00"
+    assert format_row_time(_local(2026, 12, 1, 15), today) == "15:00"
+    assert format_row_time(_local(2026, 11, 30), today) == "30/11/2026"
+    assert format_row_time(None, today) == "—"

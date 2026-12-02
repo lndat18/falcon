@@ -48,19 +48,58 @@
     .num { text-align: right; }
     .nowrap { white-space: nowrap; }
     .code { font-weight: 700; }
-    details.mail { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
-                   margin-bottom: .6rem; overflow: hidden; }
-    /* Màu header luân phiên giữa các mail; chữ phụ đậm hơn để dễ đọc trên nền màu. */
-    .mail-gray { --mail-head: var(--mail-gray); }
-    .mail-blue { --mail-head: var(--mail-blue); }
-    details.mail summary, details.mail dl { background: var(--mail-head);
-                                            --muted: light-dark(#4d5766, #b3bcc8); }
-    details.mail summary { cursor: pointer; padding: .7rem .9rem; }
-    .mail-head { display: inline-flex; flex-wrap: wrap; gap: .2rem 1rem; }
-    .mail-subject { display: block; margin-left: 1.1rem; font-weight: 600; }
-    .mail-body { border-top: 1px solid var(--line); padding: .7rem .9rem; }
+    :root { --unread: light-dark(#c62828, #ff6b6b); }
+    .unread-badge { display: inline-block; min-width: 1.4rem; padding: 0 .45rem; border-radius: 999px;
+                    background: var(--unread); color: #fff; font-size: .75rem; font-weight: 700;
+                    text-align: center; margin-left: .4rem; }
+    a.code-unread { color: var(--unread); }
+    /* Trang chi tiết: hai khung cao bằng viewport, mỗi khung cuộn riêng. */
+    body.fill { height: 100dvh; display: flex; flex-direction: column; }
+    main.fill { flex: 1; min-height: 0; max-width: none; margin: 0; padding: 0;
+                display: flex; flex-direction: column; }
+    .topbar { display: flex; flex-wrap: wrap; align-items: baseline; gap: .2rem 1rem;
+              padding: .5rem 1rem; border-bottom: 1px solid var(--line); background: var(--card); }
+    .topbar h1 { font-size: 1.2rem; margin: 0; }
+    .split { flex: 1; min-height: 0; display: flex; }
+    .mail-list { flex: 0 0 380px; overflow-y: auto; background: var(--card);
+                 border-right: 1px solid var(--line); }
+    .reader { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .day > summary { cursor: pointer; padding: .35rem .8rem; font-weight: 600; font-size: .85rem;
+                     color: var(--muted); background: var(--bg); position: sticky; top: 0; z-index: 1;
+                     border-bottom: 1px solid var(--line); }
+    a.row { display: block; padding: .45rem .8rem .45rem 1.3rem; position: relative;
+            color: var(--text); text-decoration: none; border-bottom: 1px solid var(--line); }
+    a.row:hover { background: var(--bg); }
+    a.row.selected { background: light-dark(#cfe0fb, #26436f); }
+    .row-top { display: flex; justify-content: space-between; gap: .6rem; }
+    .row-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    .row-time { flex: none; color: var(--muted); font-size: .8rem; }
+    .row-subject { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                   color: var(--muted); }
+    a.row.unread { background: light-dark(#fdeaea, #3d2022); }
+    a.row.unread.selected { background: light-dark(#f6c9c9, #5a2c2f); }
+    a.row.unread .row-from, a.row.unread .row-subject { font-weight: 800; color: var(--text); }
+    a.row.unread::before { content: "●"; color: var(--unread); position: absolute; left: .5rem;
+                           top: .4rem; }
+    a.row:not(.unread) .row-from { font-weight: 400; }
+    .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: .8rem 1rem; }
+    .pane[hidden] { display: none; }
+    .pane h2 { margin: 0 0 .5rem; font-size: 1.3rem; overflow-wrap: anywhere; }
+    .pane-head { flex: none; max-height: 45%; overflow-y: auto; }
+    .pane dl { background: var(--mail-gray); padding: .5rem .7rem; border-radius: 6px;
+               --muted: light-dark(#4d5766, #b3bcc8); }
+    .pane button.toggle { font-size: .8rem; padding: .1rem .5rem; margin-left: .6rem; }
+    .pane .detail[hidden] { display: none; }
+    .pane .detail { display: contents; }
+    .pane ul.files { margin-top: .6rem; }
+    .pane iframe.body-html { flex: 1; min-height: 200px; height: auto; margin: .6rem 0 0; }
+    .pane pre.body { flex: 1; overflow: auto; margin: .6rem 0 0; }
+    .empty { padding: 2rem; }
+    @media (max-width: 800px) {
+      .split { flex-direction: column; }
+      .mail-list { flex: 0 0 40%; border-right: 0; border-bottom: 1px solid var(--line); }
+    }
     dl { display: grid; grid-template-columns: max-content 1fr; gap: .1rem .8rem; margin: 0; }
-    .mail-body dl { margin: -.7rem -.9rem .7rem; padding: .7rem .9rem; }
     dt { color: var(--muted); text-align: right; }
     dd { margin: 0; overflow-wrap: anywhere; }
     pre.body { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit;
@@ -81,7 +120,7 @@
     .badge-doc, .badge-docx { background: #2457a6; }
   </style>
 </head>
-<body>
+<body class="{% block body_class %}{% endblock %}">
 <header>
   <a class="brand" href="/">
     <img src="/static/logo.png" alt="" width="67" height="48">
@@ -91,7 +130,7 @@
   <span class="sync{{ ' sync-stale' if sync.stale }}" title="{{ sync.detail }}">{{ sync.text }}</span>
   {% endif %}
 </header>
-<main>
+<main class="{% block main_class %}{% endblock %}">
 {% block content %}{% endblock %}
 </main>
 </body>

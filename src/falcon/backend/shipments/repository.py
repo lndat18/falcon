@@ -38,7 +38,7 @@ class ShipmentRepository:
         rows = self._conn.execute(
             "SELECT s.code, t.email_count, t.attachment_count, t.first_sent_at, "
             "l.sent_at AS latest_sent_at, l.subject AS latest_subject, "
-            "l.from_addr AS latest_from "
+            "l.from_addr AS latest_from, t.unread_count "
             "FROM shipments s CROSS JOIN LATERAL ("
             "  SELECT e.subject, e.sent_at, e.from_addr "
             "  FROM shipment_emails se JOIN emails e ON e.id = se.email_id "
@@ -46,6 +46,7 @@ class ShipmentRepository:
             "  ORDER BY e.sent_at DESC NULLS LAST, e.id DESC LIMIT 1"
             ") l CROSS JOIN LATERAL ("
             "  SELECT count(*) AS email_count, min(e.sent_at) AS first_sent_at, "
+            "  count(*) FILTER (WHERE e.read_at IS NULL)::bigint AS unread_count, "
             "  coalesce(sum((SELECT count(*) FROM attachments a WHERE a.email_id = e.id "
             # Không đếm ảnh nhúng đã hiện trong thân mail.
             "    AND NOT (a.content_id <> '' AND lower(a.content_type) = ANY(%s) "
@@ -77,7 +78,8 @@ class ShipmentRepository:
             return None
         rows = self._conn.execute(
             "SELECT e.id, e.subject, e.from_addr, e.to_addrs, e.cc_addrs, e.sent_at, "
-            "e.body_text, e.body_html, e.from_name, e.to_names, e.cc_names "
+            "e.body_text, e.body_html, e.from_name, e.to_names, e.cc_names, "
+            "(e.read_at IS NOT NULL) AS is_read "
             "FROM shipment_emails se JOIN emails e ON e.id = se.email_id "
             "WHERE se.shipment_id = %s ORDER BY e.sent_at DESC NULLS LAST, e.id DESC",
             (shipment["id"],),
@@ -85,6 +87,26 @@ class ShipmentRepository:
         attachments = self._attachments_by_email([row["id"] for row in rows])
         emails = [EmailView(**row, attachments=attachments.get(row["id"], [])) for row in rows]
         return ShipmentDetail(code=shipment["code"], emails=emails)
+
+    def mark_email_read(self, email_id: int) -> None:
+        """Đánh dấu một email đã đọc (giữ nguyên thời điểm đọc đầu tiên)."""
+        self._conn.execute(
+            "UPDATE emails SET read_at = now() WHERE id = %s AND read_at IS NULL", (email_id,)
+        )
+
+    def mark_shipment_read(self, code: str) -> bool:
+        """Đánh dấu mọi email của shipment đã đọc; `False` nếu không có shipment."""
+        shipment = self._conn.execute(
+            "SELECT id FROM shipments WHERE code = %s", (code.upper(),)
+        ).fetchone()
+        if shipment is None:
+            return False
+        self._conn.execute(
+            "UPDATE emails SET read_at = now() WHERE read_at IS NULL AND id IN "
+            "(SELECT email_id FROM shipment_emails WHERE shipment_id = %s)",
+            (shipment["id"],),
+        )
+        return True
 
     def get_attachment(self, attachment_id: int) -> StoredAttachment | None:
         """Lấy filename, sha256, content_type của attachment, `None` nếu không có."""

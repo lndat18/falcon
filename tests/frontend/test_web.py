@@ -143,7 +143,7 @@ def test_html_mail_renders_in_sandboxed_iframe(
     assert sandbox is not None
     assert "allow-scripts" not in sandbox[1]
     assert "allow-forms" not in sandbox[1]
-    srcdoc = re.search(r'srcdoc="([^"]*)"', page)
+    srcdoc = re.search(r'data-srcdoc="([^"]*)"', page)
     assert srcdoc is not None  # không có dấu nháy lọt ra khỏi thuộc tính
     document = unescape(srcdoc[1])
     assert document.index("Content-Security-Policy") < document.index("color:red")
@@ -172,26 +172,47 @@ def test_inline_image_served_only_for_safe_types(client: TestClient, tmp_path: P
     assert client.get("/inline/3").status_code == 404
 
 
-def test_mail_colors_alternate_and_stay_stable(
+def test_detail_groups_rows_and_loads_bodies_lazily(
     client: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     original = FakeRepo.get_shipment_detail
-    total = 3
+    sent = datetime.now(UTC)
 
-    def newest_first(self: FakeRepo, code: str) -> ShipmentDetail | None:
+    def many(self: FakeRepo, code: str) -> ShipmentDetail | None:
         detail = original(self, code)
         assert detail is not None
-        emails = [detail.emails[0].model_copy(update={"id": i}) for i in range(total)]
+        base = detail.emails[0]
+        emails = [
+            base.model_copy(update={"id": i, "sent_at": sent, "body_html": "<p>x</p>"})
+            for i in range(1, 4)
+        ]
         return detail.model_copy(update={"emails": emails})
 
-    monkeypatch.setattr(FakeRepo, "get_shipment_detail", newest_first)
+    monkeypatch.setattr(FakeRepo, "get_shipment_detail", many)
 
-    def colors() -> list[str]:
-        return re.findall(r'class="mail mail-(\w+)"', client.get("/shipments/AE-49270").text)
+    page = client.get("/shipments/AE-49270").text
 
-    assert colors() == ["gray", "blue", "gray"]
-    total = 4  # thêm một mail mới ở đầu
-    assert colors() == ["blue", "gray", "blue", "gray"]
+    assert "Today (3 message)" in page
+    assert re.findall(r'href="#email-(\d+)"', page) == ["1", "2", "3"]
+    assert " srcdoc=" not in page  # chỉ gán srcdoc bằng JS khi chọn mail
+    assert page.count("data-srcdoc=") == 3
+
+
+def test_unread_row_is_marked(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    original = FakeRepo.get_shipment_detail
+
+    def unread(self: FakeRepo, code: str) -> ShipmentDetail | None:
+        detail = original(self, code)
+        assert detail is not None
+        email = detail.emails[0].model_copy(update={"is_read": False})
+        return detail.model_copy(update={"emails": [email]})
+
+    monkeypatch.setattr(FakeRepo, "get_shipment_detail", unread)
+
+    page = client.get("/shipments/AE-49270").text
+
+    assert 'class="row unread"' in page
+    assert "1 unread" in page
 
 
 @pytest.mark.parametrize(
