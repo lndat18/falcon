@@ -25,7 +25,7 @@ Các agent/skill dùng chung đọc file này đầu tiên. Định dạng: xem 
 
 - format: `uv run ruff format --check .`
 - lint: `uv run ruff check .`
-- typecheck: `uv run mypy src tests scripts`
+- typecheck: `uv run mypy src tests`
 - test nhanh (theo file): `uv run pytest -m "not integration" <file>`
 - test đầy đủ: `uv run pytest -ra` (test `integration` cần `DATABASE_URL`/`TEST_DATABASE_URL`)
 - auto-format (hook, theo file): `uv run ruff format {file}`
@@ -36,8 +36,19 @@ Hook `Stop` chạy các lệnh này khi pha là `implement` và có thay đổi 
 
 - `uv run ruff format --check .`
 - `uv run ruff check .`
-- `uv run mypy src tests scripts`
+- `uv run mypy src tests`
 - `uv run pytest -m "not integration" -q`
+
+## Đặt tên branch
+
+`<chức năng>_<code|llm>_<mô tả>`; `code`/`llm` là cách làm của chức năng mà branch phục vụ, không phải loại module (xem `CLAUDE.md`). Áp dụng cả cho tham số branch của `develop-cycle`.
+
+## Cập nhật tiến độ
+
+- Nơi ghi: mục "Trạng thái hiện tại" trong `CLAUDE.md`.
+- Khi nào: ngay trong branch của feature, trước khi mở PR, để tiến độ vào `main` cùng lúc PR được merge. Áp dụng cả khi không chạy `develop-cycle`.
+- CI kiểm tra: `.github/workflows/progress.yml` đỏ khi PR sửa `src/` mà không sửa `CLAUDE.md`. PR không đổi tiến độ thì gắn nhãn `no-progress`.
+- Cách ghi: viết lại như thể PR đã merge. Chuyển feature sang "Đã có trên `main`", bỏ nó khỏi "Việc kế tiếp", xóa dòng đã lỗi thời (kể cả ở mục Kiến trúc nếu cấu trúc đổi). Không ghi nhật ký thay đổi (git đã giữ), không ghi tên hay domain khách.
 
 ## CI
 
@@ -51,7 +62,7 @@ Hook `Stop` chạy các lệnh này khi pha là `implement` và có thay đổi 
 | Loại | Ví dụ ở project này | Kiểm chứng |
 | --- | --- | --- |
 | Xác định | `backend/ingestion`, `backend/shipments`, `backend/storage`, ghép thread, tra `parties.toml` | test viết từ spec (`tester`, test-first) |
-| Xác suất / LLM | làm sạch email, phân nhóm địa chỉ lạ, trích xuất | eval trên gold set (`eval-pipeline`) |
+| Xác suất / LLM | phân nhóm địa chỉ lạ, rubric cho Haiku, trích xuất; làm sạch email đo trên gold set | eval trên gold set (`eval-pipeline`) |
 
 ## Giới hạn
 

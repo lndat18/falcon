@@ -50,6 +50,34 @@ Quy tắc (mỗi email đúng **một** nhóm):
 - **Nguồn trích xuất**: model chỉ thấy/trả số email (`#7`); khi lưu, code đổi sang `email_id` trong DB.
 - **Gặp vấn đề kỹ thuật cản goal thì sửa** (ví dụ mount `parties.toml` đang `:ro` trong `docker-compose.yml`).
 
+## Trạng thái hiện tại (2026-12-21)
+
+Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature thì viết lại (xem "Cập nhật tiến độ" trong `.claude/project.md`).
+
+**Đã có trên `main`**
+
+- Sync IMAP → PostgreSQL mọi mail; web xem theo shipment, trang Unassigned, đánh dấu đã đọc.
+- Gán nhóm từng email bằng code (`group_email` + `config/parties.toml`), hiện ở tab trên web. Đọc thân thư thô (6 dòng đầu, để tìm lời chào), không dùng LLM.
+- Làm sạch email cho input trích xuất (`agent/extraction/`).
+
+**Việc kế tiếp, theo thứ tự**
+
+1. `classification_llm_input`: kiểm tra trên email thật xem input gửi Opus đã đủ sạch chưa, sửa chỗ sót.
+2. `classification_llm_v3`: Opus gợi ý nhóm cho địa chỉ lạ (`classification_spec_v2.md`; bản bổ sung mục 13–14 và bản nháp code nằm trên máy, chưa merge, chưa qua test-first/review, chưa gọi model thật).
+3. Rubric cho Haiku (**chưa có spec**): Opus đọc email đã sạch của nhiều shipment → file markdown (dấu hiệu từng nhóm, ví dụ, trường hợp dễ nhầm) → Haiku dùng để phân nhóm → đo với nhãn user duyệt. File chứa tên khách nên nằm ngoài git (`DATA_DIR`).
+4. Chuyển dữ liệu `config/parties.toml` vào database (**chưa có spec**).
+
+Chưa làm: trích xuất đầy đủ, lấy giá, book.
+
+## Đặt tên branch
+
+`<chức năng>_<code|llm>_<mô tả>`. `code` / `llm` chỉ **cách làm của chức năng mà branch phục vụ**, không phải branch đó viết bằng gì hay được kiểm chứng ra sao. Với classification:
+
+- `classification_code_*`: gán nhóm bằng code và tính điểm (`group_email`, bảng tra).
+- `classification_llm_*`: phân nhóm bằng LLM, gồm cả việc viết bằng code để phục vụ nó (làm sạch input cho Opus, lưu gợi ý, CLI).
+
+Ví dụ `classification_llm_input` (làm sạch input cho Opus), `classification_llm_v3` (Opus gợi ý nhóm cho địa chỉ lạ).
+
 ## Kiến trúc
 
 Mỗi đầu việc một package. Chi tiết và chiều phụ thuộc: `src/falcon/backend/README.md`.
@@ -60,12 +88,12 @@ src/falcon/
   backend/
     config.py         # đọc .env, config/sync.toml
     storage/          # PostgreSQL, migration, file đính kèm
-    ingestion/        # IMAP -> DB theo mã shipment trong subject (ingestion_spec.md); header thread + backfill
+    ingestion/        # IMAP -> DB, mọi mail kể cả chưa có mã; header thread + backfill
     shipments/        # truy vấn đọc; parties.py (bảng tra nhóm), threads.py (ghép chuỗi reply)
   frontend/           # web UI xem mail, tab theo nhóm (mỗi email một nhóm, xếp theo ngày)
   agent/
     extraction/       # làm sạch email, chữ ký, digest (threading_spec.md)
-    classification/   # gợi ý nhóm cho địa chỉ lạ bằng LLM (classification_spec_v2.md; đang viết lại)
+    classification/   # phân nhóm bằng LLM (classification_spec_v2.md)
     templates/        # mẫu pickup request
 ```
 
