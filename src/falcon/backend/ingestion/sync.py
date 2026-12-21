@@ -18,7 +18,6 @@ from falcon.backend.storage.attachments import store_attachment
 
 logger = logging.getLogger(__name__)
 
-SEARCH_SUBJECT_FRAGMENT = "AE-"
 _PROGRESS_EVERY = 50
 
 
@@ -29,8 +28,8 @@ class MailSource(Protocol):
         """Mở folder readonly và trả UIDVALIDITY/UIDNEXT."""
         ...
 
-    def search_subject_since(self, min_uid: int, subject_fragment: str) -> list[int]:
-        """Tìm UID >= min_uid có tiêu đề chứa chuỗi con (có thể trả thừa UID nhỏ hơn)."""
+    def search_since(self, min_uid: int) -> list[int]:
+        """Tìm UID >= min_uid (có thể trả thừa UID nhỏ hơn)."""
         ...
 
     def fetch(self, uid: int) -> EmailMessage:
@@ -43,8 +42,8 @@ class FolderSyncResult(BaseModel):
 
     folder: str
     stored: int = 0
+    stored_unassigned: int = 0  # trong `stored`: mail mới không có mã shipment
     already_present: int = 0
-    skipped_no_code: int = 0
     failed_uid: int | None = None
     unavailable: bool = False
 
@@ -63,8 +62,10 @@ def sync_folder(
 ) -> FolderSyncResult:
     """Đồng bộ một folder.
 
-    `UIDVALIDITY` đổi (hoặc chưa có state) thì quét lại từ UID 1. Con trỏ được
-    lưu sau từng email thành công, nên lượt bị đứt giữa chừng sẽ chạy tiếp. Một
+    `UIDVALIDITY` đổi, chưa có state hoặc state cũ (`all_mail` false, chỉ quét mail có mã)
+    thì quét lại từ UID 1. Khi không `full`, UID đã có trong `email_sources` không bị
+    fetch lại. Con trỏ được lưu sau từng email thành công, nên lượt bị đứt giữa chừng
+    sẽ chạy tiếp. Một
     email lỗi parse/ghi làm rollback email đó, dừng folder và con trỏ không vượt
     qua nó. Lỗi IMAP khi mở/tìm/fetch được ném tiếp để cả lượt sync fail.
 
@@ -81,12 +82,18 @@ def sync_folder(
     """
     status = source.open_folder(folder)
     state = repository.get_sync_state(folder)
-    resumable = not full and state is not None and state.uidvalidity == status.uidvalidity
+    resumable = (
+        not full
+        and state is not None
+        and state.all_mail
+        and state.uidvalidity == status.uidvalidity
+    )
     last_uid = state.last_uid if state and resumable else 0
     result = FolderSyncResult(folder=folder)
 
-    candidates = source.search_subject_since(last_uid + 1, SEARCH_SUBJECT_FRAGMENT)
-    pending = sorted(uid for uid in set(candidates) if uid > last_uid)
+    known = set() if full else repository.known_uids(folder, status.uidvalidity)
+    candidates = source.search_since(last_uid + 1)
+    pending = sorted(uid for uid in set(candidates) if uid > last_uid and uid not in known)
     logger.info("Folder %r: %d mail cần xử lý", folder, len(pending))
     for position, uid in enumerate(pending, start=1):
         raw = source.fetch(uid)
@@ -115,9 +122,6 @@ def _ingest_one(
     try:
         parsed = parse_email(raw)
         codes = extract_shipment_codes(parsed.subject)
-        if not codes:
-            result.skipped_no_code += 1
-            return True
 
         def _store(attachment: ParsedAttachment) -> None:
             store_attachment(data_dir, attachment.sha256, attachment.content)
@@ -129,6 +133,8 @@ def _ingest_one(
         return False
     if is_new:
         result.stored += 1
+        if not codes:
+            result.stored_unassigned += 1
     else:
         result.already_present += 1
     return True
@@ -176,7 +182,7 @@ def run_sync(
     Args:
         repository: Repository PostgreSQL.
         open_source: Mở kết nối nguồn mail (context manager), gọi sau khi có lock.
-        folders: Danh sách folder cần đồng bộ.
+        folders: Danh sách folder cụ thể (đã qua `resolve_folders`).
         data_dir: Thư mục gốc lưu file đính kèm.
         full: Quét lại từ đầu.
 
@@ -189,6 +195,10 @@ def run_sync(
         return None
     try:
         with open_source() as source:
-            return sync_all(source, repository, folders, data_dir, full)
+            results = sync_all(source, repository, folders, data_dir, full)
+        attached = repository.attach_threads_to_shipments()
+        if attached:
+            logger.info("Đã tự gắn %d mail rời vào shipment theo chuỗi reply", attached)
+        return results
     finally:
         repository.release_sync_lock()

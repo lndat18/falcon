@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+{% block title %}{{ email.subject or "Unassigned email" }}{% endblock %}
+{% block head_extra %}<script>try{document.documentElement.dataset.density=localStorage.getItem("falcon.density")||"normal"}catch(e){document.documentElement.dataset.density="normal"}</script>{% endblock %}
+{% block body_class %}fill{% endblock %}
+{% block main_class %}fill{% endblock %}
+{% block sidebar_class %} collapsed{% endblock %}
+{% block nav_current %}{% endblock %}
+{% block nav_unassigned_current %} aria-current="page"{% endblock %}
+{% block content %}
+{% macro recipients(label, people) %}
+<dt>{{ label }}:</dt>
+<dd>
+  {% for name, address in people %}
+  <span>{{ name }} <span class="muted">&lt;{{ address }}&gt;</span>{{ "," if not loop.last }}</span>
+  {% else %}—{% endfor %}
+</dd>
+{% endmacro %}
+{% set files = file_attachments(email.body_html, email.attachments) %}
+<div class="topbar">
+  <a href="/unassigned" title="Back to unassigned emails" aria-keyshortcuts="Escape">&larr; All unassigned</a>
+  <h1>Unassigned</h1>
+  <span class="muted">No shipment code yet</span>
+  <button type="button" id="mail-dark-toggle" aria-pressed="false"
+          title="Đảo màu thân mail sang nền tối (ảnh cũng bị đảo màu)">Nền tối thân mail</button>
+</div>
+<div class="split">
+  <nav class="mail-list" aria-label="Email">
+    <details class="day" open>
+      <summary>{{ email.sent_at | datetime }}</summary>
+      <a class="row selected" href="/unassigned/{{ email.id }}" aria-current="true">
+        <span class="row-top">
+          <span class="row-from">{{ email.from_name | display_name(email.from_addr) }}</span>
+          <span class="row-time">{% if files %}📎 {% endif %}{{ email.sent_at | row_time(today) }}</span>
+        </span>
+        <span class="row-subject">{{ email.subject }}</span>
+      </a>
+    </details>
+  </nav>
+  <section class="reader">
+    <article class="pane" data-email-id="{{ email.id }}">
+      <div class="pane-head">
+        <h2>{{ email.subject }}</h2>
+        <dl>
+          {{ recipients("From", contacts([email.from_addr], [email.from_name]) if email.from_addr else []) }}
+          <dt>Time:</dt><dd>{{ email.sent_at | full_datetime }}</dd>
+          <div class="detail">
+            {{ recipients("To", contacts(email.to_addrs, email.to_names)) }}
+            {% if email.cc_addrs %}{{ recipients("Cc", contacts(email.cc_addrs, email.cc_names)) }}{% endif %}
+          </div>
+        </dl>
+        {% if files %}
+        <ul class="files">
+          {% for a in files %}
+          {% set ext = a.filename | file_extension %}
+          <li>
+            <a class="file" href="/view/{{ a.id }}" target="_blank" rel="noopener">
+              <span class="badge badge-{{ ext }}">{{ ext[:4] or "file" }}</span>
+              {{ a.filename or "(unnamed)" }}</a>
+            <span class="muted">({{ a.size_bytes | filesize }})</span>
+            {% if ext in viewable_extensions %}
+            <a class="save" href="/attachments/{{ a.id }}">Download</a>
+            {% else %}<span class="muted">· downloads</span>{% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% endif %}
+      </div>
+      {% if email.body_html %}
+      {# Tuyệt đối không thêm allow-scripts: cùng allow-same-origin sẽ mất cách ly. #}
+      <iframe class="body-html" title="Email content"
+              sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
+              data-srcdoc="{{ email.body_html
+                      | email_document(email.attachments, request.base_url ~ "inline/", "gray") }}"></iframe>
+      {% else %}
+      <pre class="body">{{ email.body_text }}</pre>
+      {% endif %}
+    </article>
+  </section>
+</div>
+<script>
+  const frame = document.querySelector("iframe.body-html");
+  if (frame) frame.srcdoc = frame.dataset.srcdoc;
+  // Mở trang là đã đọc; lỗi mạng không làm hỏng UI.
+  const pane = document.querySelector("article.pane");
+  {% if not email.is_read %}fetch(`/emails/${pane.dataset.emailId}/read`, { method: "POST" }).catch(() => {});{% endif %}
+  const darkToggle = document.getElementById("mail-dark-toggle");
+  function setMailDark(on) {
+    document.documentElement.classList.toggle("mail-dark", on);
+    darkToggle.setAttribute("aria-pressed", String(on));
+  }
+  setMailDark(localStorage.getItem("mailDark") === "1");
+  darkToggle.addEventListener("click", () => {
+    const on = !document.documentElement.classList.contains("mail-dark");
+    localStorage.setItem("mailDark", on ? "1" : "0");
+    setMailDark(on);
+  });
+</script>
+{% endblock %}

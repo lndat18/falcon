@@ -1,0 +1,35 @@
+# Bảng nhận diện vai trò của người trong email. Copy thành config/parties.toml rồi sửa.
+# File thật (parties.toml) nằm trong .gitignore vì chứa tên miền của khách hàng.
+#
+# Mỗi email được gán đúng một trong 6 nhóm, theo loại bên ngoài có trong From/To/Cc:
+#   internal  = nhân viên Baylink (kể cả địa chỉ Gmail cá nhân)
+#   shipper   = bên Baylink gửi PICK UP REQUEST, nơi lấy hàng (kể cả kho/3PL của shipper)
+#   agency    = đại lý của Baylink ở nước đến
+#   airline   = hãng bay, GSA, bộ phận booking/cargo
+#   warehouse = kho gần sân bay đi (nhận yêu cầu in pouch); có thể không có
+#   trucker   = trucker (email hỏi/báo đã pickup chưa); có thể không có
+# Khớp theo `domains` (cả subdomain) hoặc theo `addresses` (địa chỉ cụ thể, ví dụ Gmail).
+
+[internal]
+domains = ["baylink.example", "customs-autoreply.example"]
+addresses = []
+
+[shipper]
+domains = ["shipper-warehouse.example"]
+addresses = []
+
+[agency]
+domains = ["overseas-agent.example"]
+addresses = []
+
+[airline]
+domains = ["airline-gsa.example"]
+addresses = []
+
+[warehouse]
+domains = ["us-warehouse.example"]
+addresses = []
+
+[trucker]
+domains = ["us-trucker.example"]
+addresses = []

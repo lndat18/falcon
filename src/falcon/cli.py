@@ -1,11 +1,14 @@
-"""CLI Typer: `falcon db migrate | mail folders|peek | sync | web`."""
+"""CLI Typer: `falcon db migrate | mail ... | sync | threads CODE | digests | web`."""
 
 import imaplib
+import json
 import logging
 import sys
 import time
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from pathlib import Path
 from typing import cast
 
 import psycopg
@@ -15,12 +18,23 @@ from psycopg import Connection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
-from falcon.backend.config import DatabaseConfig, ImapConfig, SyncConfig
+from falcon.agent.extraction.digest_store import digest_path, relabel_digests
+from falcon.agent.extraction.thread_builder import build_extraction_input
+from falcon.backend import (
+    DatabaseConfig,
+    ImapConfig,
+    ShipmentRepository,
+    SyncConfig,
+    make_dict_connection,
+)
+from falcon.backend.ingestion.backfill import backfill_thread_headers
+from falcon.backend.ingestion.folders import ALL_FOLDERS, FolderInfo, resolve_folders
 from falcon.backend.ingestion.imap_client import ImapClient
 from falcon.backend.ingestion.parser import parse_email
 from falcon.backend.ingestion.repository import IngestionRepository
 from falcon.backend.ingestion.sync import FolderSyncResult, run_sync
-from falcon.backend.storage.connection import make_dict_connection
+from falcon.backend.shipments.parties import load_party_directory
+from falcon.backend.shipments.threads import format_thread_report, group_threads
 from falcon.backend.storage.migrate import apply_migrations, pending_migrations
 from falcon.frontend.app import create_app
 
@@ -30,7 +44,9 @@ app = typer.Typer(help="Falcon: gom email theo shipment và xem trên web.", no_
 db_app = typer.Typer(help="Lệnh cơ sở dữ liệu.", no_args_is_help=True)
 mail_app = typer.Typer(help="Kiểm tra hộp thư (chỉ đọc).", no_args_is_help=True)
 app.add_typer(db_app, name="db")
+digests_app = typer.Typer(help="Lệnh file tóm tắt email.", no_args_is_help=True)
 app.add_typer(mail_app, name="mail")
+app.add_typer(digests_app, name="digests")
 
 
 @app.callback()
@@ -94,6 +110,29 @@ def mail_peek(
             typer.echo(f"Nội dung:\n{mail.body_text}")
 
 
+@mail_app.command("backfill-thread-headers")
+def mail_backfill_thread_headers(
+    batch_size: int = typer.Option(200, min=1, max=1000, help="Số UID mỗi lần fetch."),
+) -> None:
+    """Điền In-Reply-To/References cho email đã sync (chỉ tải header, không đổi cờ đã đọc)."""
+    with _friendly_errors():
+        database = DatabaseConfig.from_env()
+        with (
+            make_dict_connection(database.database_url) as conn,
+            ImapClient(ImapConfig.from_env()) as client,
+        ):
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+            result = backfill_thread_headers(IngestionRepository(conn), client, batch_size)
+        typer.echo(
+            f"updated={result.updated} missing_on_server={result.missing_on_server} "
+            f"stale_uidvalidity={result.stale_uidvalidity} "
+            f"failed_folders={','.join(result.failed_folders) or '-'}"
+        )
+        if result.failed_folders:
+            raise typer.Exit(1)
+
+
 def _sync_once(
     database: DatabaseConfig, imap: ImapConfig, config: SyncConfig, full: bool = False
 ) -> bool:
@@ -104,7 +143,7 @@ def _sync_once(
             results = run_sync(
                 repository,
                 lambda: ImapClient(imap, since=config.since),
-                config.folders,
+                _resolve_sync_folders(imap, config),
                 config.data_dir,
                 full,
             )
@@ -118,6 +157,15 @@ def _sync_once(
         repository.record_sync_result(_failures(results))
     _report(results)
     return all(result.ok for result in results)
+
+
+def _resolve_sync_folders(imap: ImapConfig, config: SyncConfig) -> list[str]:
+    """Quy `SYNC_FOLDERS` (có thể là `*`) thành tên folder cụ thể; chỉ kết nối khi cần `*`."""
+    available: list[FolderInfo] = []
+    if ALL_FOLDERS in config.folders:
+        with ImapClient(imap) as client:
+            available = client.list_folder_infos()
+    return resolve_folders(config.folders, available, config.exclude_folders)
 
 
 def _failures(results: list[FolderSyncResult]) -> str:
@@ -136,8 +184,8 @@ def _report(results: list[FolderSyncResult]) -> None:
             continue
         status = "OK" if r.ok else f"LỖI tại UID {r.failed_uid}"
         typer.echo(
-            f"{r.folder}: {status} | mới {r.stored}, đã có {r.already_present}, "
-            f"bỏ qua {r.skipped_no_code}"
+            f"{r.folder}: {status} | mới {r.stored} (chưa có mã {r.stored_unassigned}), "
+            f"đã có {r.already_present}"
         )
 
 
@@ -148,7 +196,7 @@ def sync(
         False, "--full", help="Quét lại từ đầu (sau khi lùi SYNC_SINCE hoặc đổi quy tắc)."
     ),
 ) -> None:
-    """Kéo mail có mã shipment trong subject vào PostgreSQL."""
+    """Kéo mọi mail (kể cả chưa có mã shipment) vào PostgreSQL, trừ các folder bị loại."""
     with _friendly_errors():
         database = DatabaseConfig.from_env()
         imap, config = ImapConfig.from_env(), SyncConfig.from_env()
@@ -164,6 +212,77 @@ def sync(
         time.sleep(config.interval_seconds)
 
 
+@app.command("threads")
+def threads(code: str = typer.Argument(..., help="Mã shipment, ví dụ AE-49270.")) -> None:
+    """Xem các chuỗi reply của một shipment, mỗi email kèm nhóm của nó (chỉ đọc DB)."""
+    with _friendly_errors():
+        with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+            detail = ShipmentRepository(conn).get_shipment_detail(code)
+        if detail is None:
+            _fail(f"Không có shipment {code.upper()}.")
+        else:
+            report = format_thread_report(
+                detail.code, group_threads(detail.emails), load_party_directory()
+            )
+            typer.echo(report)
+
+
+@digests_app.command("relabel")
+def digests_relabel(
+    code: str | None = typer.Argument(
+        None, help="Mã shipment; bỏ trống để làm mọi file trong DATA_DIR/digests."
+    ),
+) -> None:
+    """Gán lại nhóm cho file tóm tắt đã có theo từng email, không gọi LLM."""
+    with _friendly_errors():
+        data_dir = SyncConfig.from_env().data_dir
+        if code:
+            codes = [code.upper()]
+        else:
+            codes = sorted(p.stem for p in (data_dir / "digests").glob("*.json"))
+        if not codes:
+            typer.echo("Không có file tóm tắt nào.")
+            return
+        with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+            repository = ShipmentRepository(conn)
+            for item in codes:
+                _relabel_one(repository, data_dir, item)
+
+
+def _relabel_one(repository: ShipmentRepository, data_dir: Path, code: str) -> None:
+    """Gán lại kênh cho một shipment và in tóm tắt."""
+    if not digest_path(data_dir, code).is_file():
+        typer.echo(f"{code}: chưa có file tóm tắt, bỏ qua.")
+        return
+    detail = repository.get_shipment_detail(code)
+    if detail is None:
+        typer.echo(f"{code}: không có shipment trong DB, bỏ qua.")
+        return
+    emails = build_extraction_input(detail).emails
+    changed = relabel_digests(data_dir, code, emails)
+    stored = {e.id for e in emails}
+    counts = Counter(
+        r.get("channel", "unknown")
+        for r in _read_records(digest_path(data_dir, code))
+        if r.get("email_id") in stored
+    )
+    summary = ", ".join(f"{name}={n}" for name, n in sorted(counts.items())) or "-"
+    typer.echo(f"{code}: {sum(counts.values())} record, đổi kênh {changed} | {summary}")
+
+
+def _read_records(path: Path) -> list[dict[str, object]]:
+    """Đọc danh sách record thô của file tóm tắt; rỗng nếu file hỏng."""
+    try:
+        records = json.loads(path.read_text(encoding="utf-8"))["records"]
+    except json.JSONDecodeError, KeyError, TypeError:
+        return []
+    return cast("list[dict[str, object]]", records)
+
+
 @app.command("web")
 def web(
     port: int = typer.Option(8000, help="Cổng lắng nghe."),
@@ -173,7 +292,7 @@ def web(
         "về 127.0.0.1 của máy: web chưa có đăng nhập.",
     ),
 ) -> None:
-    """Chạy web UI chỉ đọc."""
+    """Chạy web UI xem shipment và email."""
     with _friendly_errors():
         database, config = DatabaseConfig.from_env(), SyncConfig.from_env()
         with make_dict_connection(database.database_url) as conn:

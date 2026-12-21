@@ -14,9 +14,14 @@ from falcon.backend.ingestion.shipment_code import extract_shipment_codes
         ("(AE-49270)", ["AE-49270"]),
         ("AE-11111 and AE-22222", ["AE-11111", "AE-22222"]),
         ("AE-22222 AE-11111 ae-22222", ["AE-22222", "AE-11111"]),
+        ("BAE-12345", ["BAE-12345"]),
+        ("AAE-12345", ["AAE-12345"]),
+        ("Re: bae-12345 / aae-12345", ["BAE-12345", "AAE-12345"]),
+        ("AE-12345 BAE-12345 AAE-12345", ["AE-12345", "BAE-12345", "AAE-12345"]),
     ],
 )
 def test_extract_valid_codes(subject: str, expected: list[str]) -> None:
+    """ingestion_spec.md mục 6, "Nhận diện shipment ID": AE-, BAE-, AAE- giữ nguyên tiền tố."""
     assert extract_shipment_codes(subject) == expected
 
 
@@ -26,6 +31,7 @@ def test_extract_valid_codes(subject: str, expected: list[str]) -> None:
         "AE-1234",
         "AE-123456",
         "XAE-12345",
+        "XBAE-12345",
         "1AE-12345",
         "AE-12345x1".replace("x1", "6"),
         "",

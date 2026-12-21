@@ -2,20 +2,25 @@
 
 import re
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from html import escape, unescape
-from typing import Literal, NamedTuple
+from typing import Literal, NamedTuple, Protocol
 from urllib.parse import unquote
 
-from falcon.backend.shipments.models import INLINE_IMAGE_TYPES, AttachmentInfo, SyncStatus
+from falcon.backend.shipments.models import (
+    INLINE_IMAGE_TYPES,
+    AttachmentInfo,
+    SyncStatus,
+)
 
 _SIZE_UNITS = ("KB", "MB", "GB")
 
-# Đặt trước HTML của mail: chặn mọi tải từ xa (pixel theo dõi), link mở tab mới không gửi referrer.
+# Đặt trước HTML của mail: từ xa chỉ tải được ảnh `https` (như Foxmail, chấp nhận pixel theo dõi),
+# mọi thứ khác bị chặn; ảnh và link không gửi referrer.
 _MAIL_HEAD = (
     '<!doctype html><meta charset="utf-8">'
     '<meta http-equiv="Content-Security-Policy" '
-    """content="default-src 'none'; style-src 'unsafe-inline'; img-src data: {images}">"""
+    """content="default-src 'none'; style-src 'unsafe-inline'; img-src data: https: {images}">"""
     '<meta name="referrer" content="no-referrer">'
     '<base target="_blank">'
     "<style>:root{{color-scheme:light}}"
@@ -45,6 +50,13 @@ _CID_REFERENCE_RE = re.compile(
     r"""(?P<prefix>(?:\b(?:src|background)\s*=|url\()\s*["']?)cid:(?P<cid>[^"'\s>)]+)""",
     re.IGNORECASE,
 )
+# HTML mail có thể tự bật lại referrer (lộ URL chứa mã shipment cho server ảnh) bằng thẻ meta
+# hoặc thuộc tính `referrerpolicy`. Tên thẻ, tên thuộc tính không mã hóa entity được: đổi tên là đủ.
+_REFERRER_OVERRIDE_RE = re.compile(r"<(?=meta\b)|\b(?=referrerpolicy\s*=)", re.IGNORECASE)
+
+
+def _disable_referrer_override(match: re.Match[str]) -> str:
+    return "<x-" if match[0] == "<" else "data-"
 
 
 def email_document(
@@ -56,7 +68,8 @@ def email_document(
     """Bọc HTML của mail thành tài liệu cho `iframe srcdoc`.
 
     HTML không được lọc: an toàn nhờ iframe `sandbox` không có `allow-scripts`
-    và CSP chèn ở đầu tài liệu. Ảnh chỉ được tải từ `data:` và `image_base_url`.
+    và CSP chèn ở đầu tài liệu. Ảnh chỉ được tải từ `data:`, `https:` và
+    `image_base_url`. Thẻ `meta` và `referrerpolicy` của mail bị vô hiệu.
 
     Args:
         body_html: HTML gốc của mail (không tin cậy).
@@ -78,7 +91,8 @@ def email_document(
     quoted = (
         f"<style>{_QUOTED_HEADER_SELECTORS}{{background:{_TONE_COLORS[tone]}!important}}</style>"
     )
-    return head + quoted + _CID_REFERENCE_RE.sub(to_url, body_html)
+    body = _REFERRER_OVERRIDE_RE.sub(_disable_referrer_override, body_html)
+    return head + quoted + _CID_REFERENCE_RE.sub(to_url, body)
 
 
 def file_attachments(body_html: str, attachments: Sequence[AttachmentInfo]) -> list[AttachmentInfo]:
@@ -222,3 +236,71 @@ def _ago(age: timedelta) -> str:
     if minutes < 48 * 60:
         return f"{minutes // 60} h ago"
     return f"{minutes // (24 * 60)} days ago"
+
+
+class Dated(Protocol):
+    """Đối tượng có thời điểm gửi."""
+
+    @property
+    def sent_at(self) -> datetime | None:
+        """Thời điểm gửi, `None` nếu thư thiếu ngày."""
+        ...
+
+
+class DayGroup[T: Dated](NamedTuple):
+    """Các email cùng một ngày (giờ local của máy chạy web)."""
+
+    label: str
+    emails: list[T]
+
+
+def _local_date(value: datetime | None) -> date | None:
+    return value.astimezone().date() if value else None
+
+
+def _day_label(day: date | None, today: date) -> str:
+    if day is None:
+        return "No date"
+    if day == today:
+        return "Today"
+    if day == today - timedelta(days=1):
+        return "Yesterday"
+    return day.strftime("%d/%m/%Y")
+
+
+def group_emails_by_day[T: Dated](emails: Sequence[T], today: date) -> list[DayGroup[T]]:
+    """Nhóm email liên tiếp theo ngày gửi, giữ nguyên thứ tự đầu vào.
+
+    Args:
+        emails: Email đã sắp mới nhất trước.
+        today: Ngày hiện tại (local) để đặt nhãn Today/Yesterday.
+
+    Returns:
+        Danh sách nhóm; nhãn dạng `Today (3 messages)` (số ít: `1 message`).
+        Mail thiếu ngày vào nhóm `No date`.
+
+    """
+    days: list[tuple[date | None, list[T]]] = []
+    for email in emails:
+        day = _local_date(email.sent_at)
+        if days and days[-1][0] == day:
+            days[-1][1].append(email)
+        else:
+            days.append((day, [email]))
+    return [
+        DayGroup(
+            f"{_day_label(day, today)} ({len(group)} message{'' if len(group) == 1 else 's'})",
+            group,
+        )
+        for day, group in days
+    ]
+
+
+def format_row_time(value: datetime | None, today: date) -> str:
+    """Giờ `HH:MM` nếu gửi hôm nay hoặc hôm qua, còn lại là ngày `dd/mm/yyyy`."""
+    day = _local_date(value)
+    if day is None:
+        return "—"
+    if day in (today, today - timedelta(days=1)):
+        return value.astimezone().strftime("%H:%M") if value else "—"
+    return day.strftime("%d/%m/%Y")

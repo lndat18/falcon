@@ -35,7 +35,7 @@ Postgres vẫn chạy bằng Docker. Đang chạy bản Docker thì web tay dùn
 docker compose up -d --wait postgres  # chỉ chạy PostgreSQL
 uv sync
 uv run falcon db migrate     # tạo bảng
-uv run falcon mail folders   # xem tên folder thật, sửa SYNC_FOLDERS nếu cần
+uv run falcon mail folders   # xem tên folder thật; mặc định sync mọi folder trừ SYNC_EXCLUDE_FOLDERS (config/sync.toml)
 uv run falcon sync           # lấy email (thêm --loop để chạy định kỳ)
 uv run falcon web            # http://127.0.0.1:8000
 ```

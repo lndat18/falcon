@@ -1,0 +1,27 @@
+{# Bảng lệnh Ctrl+K và bảng phím tắt. Đặt `{% include "_palette.html" %}` cuối <body> của base.html. #}
+<link rel="stylesheet" href="/static/palette.css">
+
+<div id="palette" class="kb-overlay" hidden>
+  <div class="kb-dialog" role="dialog" aria-modal="true" aria-label="Bảng lệnh">
+    <input id="palette-input" type="text" role="combobox" aria-expanded="true"
+           aria-controls="palette-list" aria-autocomplete="list" autocomplete="off" spellcheck="false"
+           placeholder="Nhập mã lô hoặc lệnh…" aria-label="Tìm lô hàng hoặc lệnh">
+    <ul id="palette-list" class="kb-list" role="listbox" aria-label="Kết quả"></ul>
+    <p class="kb-foot"><kbd>↑</kbd> <kbd>↓</kbd> chọn · <kbd>Enter</kbd> mở · <kbd>Esc</kbd> đóng</p>
+  </div>
+</div>
+
+<div id="shortcuts" class="kb-overlay" hidden>
+  <div class="kb-dialog" role="dialog" aria-modal="true" aria-labelledby="shortcuts-title" tabindex="-1">
+    <h2 id="shortcuts-title">Phím tắt</h2>
+    <dl class="kb-keys">
+      <dt><kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd>, <kbd>/</kbd></dt><dd>Mở bảng lệnh</dd>
+      <dt><kbd>?</kbd></dt><dd>Bảng phím tắt này</dd>
+      <dt class="kb-detail"><kbd>j</kbd> / <kbd>↓</kbd></dt><dd class="kb-detail">Email kế tiếp</dd>
+      <dt class="kb-detail"><kbd>k</kbd> / <kbd>↑</kbd></dt><dd class="kb-detail">Email trước đó</dd>
+      <dt class="kb-detail"><kbd>u</kbd> / <kbd>Esc</kbd></dt><dd class="kb-detail">Về danh sách lô</dd>
+    </dl>
+    <button type="button" class="kb-close" data-close>Đóng (Esc)</button>
+  </div>
+</div>
+<script src="/static/palette.js" defer></script>

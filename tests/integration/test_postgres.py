@@ -16,7 +16,10 @@ from falcon.backend.ingestion.models import ParsedAttachment, ParsedEmail
 from falcon.backend.ingestion.repository import SYNC_LOCK_KEY, IngestionRepository
 from falcon.backend.shipments.repository import ShipmentRepository
 from falcon.backend.storage.connection import make_dict_connection
-from falcon.backend.storage.migrate import apply_migrations, pending_migrations
+from falcon.backend.storage.migrate import (
+    apply_migrations,
+    pending_migrations,
+)
 
 pytestmark = pytest.mark.integration
 
@@ -73,8 +76,8 @@ def _count(conn: Connection[DictRow], table: str) -> int:
 
 
 def test_migrate_creates_tables_and_is_rerunnable(conn: Connection[DictRow]) -> None:
-    assert pending_migrations(conn) == [1, 2, 3, 4, 5]
-    assert apply_migrations(conn) == [1, 2, 3, 4, 5]
+    assert pending_migrations(conn) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+    assert apply_migrations(conn) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     assert apply_migrations(conn) == []
     assert pending_migrations(conn) == []
     tables = {
@@ -262,6 +265,68 @@ def test_list_shipments_order_count_and_filter(
     assert reader.list_shipments("_") == []
 
 
+def test_list_shipments_attachment_count_skips_inline_images_shown_in_body(
+    repo: IngestionRepository, reader: ShipmentRepository
+) -> None:
+    def attachment(
+        sha: str, content_id: str = "", content_type: str = "image/png"
+    ) -> ParsedAttachment:
+        return ParsedAttachment(
+            filename="f",
+            content_type=content_type,
+            size_bytes=1,
+            sha256=sha * 64,
+            content=b"x",
+            content_id=content_id,
+        )
+
+    html = (
+        "<img src=\"cid:shown@1\"> <img src='cid:shown2'> "
+        '<div style="background:url(cid:css-img)"></div> <img src="cid:prefix-long">'
+    )
+    mail = _email().model_copy(
+        update={
+            "body_html": html,
+            "attachments": [
+                attachment("a", "shown@1"),  # có trong HTML: không tính
+                attachment("b", "shown2"),  # nháy đơn: không tính
+                attachment("c", "css-img"),  # trong url(...): không tính
+                attachment("d", "prefix"),  # chỉ trùng tiền tố của `prefix-long`: tính
+                attachment("e", "unused"),  # có content_id nhưng HTML không dùng: tính
+                attachment("f", "shown@1", "application/pdf"),  # không phải ảnh: tính
+                attachment("0"),  # file thường: tính
+            ],
+        }
+    )
+    repo.ingest_email(mail, ["AE-49270"], "INBOX", 1, 1, lambda a: None)
+
+    (row,) = reader.list_shipments()
+
+    assert row.attachment_count == 4
+
+
+def test_inline_flag_follows_body_html_added_later(
+    repo: IngestionRepository, reader: ShipmentRepository
+) -> None:
+    image = ParsedAttachment(
+        filename="i.png",
+        content_type="image/png",
+        size_bytes=1,
+        sha256="a" * 64,
+        content=b"x",
+        content_id="logo",
+    )
+    without_html = _email().model_copy(update={"attachments": [image]})
+    with_html = without_html.model_copy(update={"body_html": '<img src="cid:logo">'})
+
+    repo.ingest_email(without_html, ["AE-49270"], "INBOX", 1, 1, lambda a: None)
+    assert reader.list_shipments()[0].attachment_count == 1  # HTML chưa có: chưa biết là ảnh nhúng
+
+    repo.ingest_email(with_html, ["AE-49270"], "INBOX", 1, 2, lambda a: None)  # sync --full
+
+    assert reader.list_shipments()[0].attachment_count == 0
+
+
 def test_detail_order_nulls_last_and_attachments(
     repo: IngestionRepository, reader: ShipmentRepository
 ) -> None:
@@ -289,6 +354,38 @@ def test_detail_order_nulls_last_and_attachments(
     assert reader.get_shipment_detail("AE-00000") is None
     summary = reader.list_shipments()[0]
     assert (summary.email_count, summary.attachment_count) == (3, 1)
+
+
+def test_unread_per_email_and_sent_mail_ignored(
+    repo: IngestionRepository, reader: ShipmentRepository, conn: Connection[DictRow]
+) -> None:
+    def ingest(message_id: str, folder: str, uid: int) -> None:
+        repo.ingest_email(_email(message_id), ["AE-49270"], folder, 1, uid, lambda a: None)
+
+    def unread() -> int:
+        return reader.list_shipments()[0].unread_count
+
+    def email_id(message_id: str) -> int:
+        row = conn.execute("SELECT id FROM emails WHERE message_id = %s", (message_id,)).fetchone()
+        assert row is not None
+        return int(row["id"])
+
+    ingest("<1>", "INBOX", 1)
+    ingest("<2>", "AE", 1)
+    ingest("<sent>", "Sent Items", 1)
+    assert unread() == 2
+
+    detail = reader.get_shipment_detail("AE-49270")
+    assert detail is not None
+    assert sum(not e.is_read for e in detail.emails) == 2
+
+    reader.mark_email_read(email_id("<1>"))
+    reader.mark_email_read(email_id("<1>"))  # lặp lại không đổi gì
+    assert unread() == 1
+
+    assert reader.mark_shipment_read("ae-49270") is True
+    assert unread() == 0
+    assert reader.mark_shipment_read("AE-00000") is False
 
 
 def test_get_attachment(
@@ -326,3 +423,31 @@ def test_advisory_lock_exclusive_between_sessions(repo: IngestionRepository) -> 
     finally:
         other_conn.close()
     assert SYNC_LOCK_KEY
+
+
+def test_thread_headers_stored_and_not_overwritten(
+    conn: Connection[DictRow], repo: IngestionRepository, reader: ShipmentRepository
+) -> None:
+    parsed = _email("<new@x>").model_copy(
+        update={"in_reply_to": "<p@x>", "reference_ids": ["<r@x>", "<p@x>"]}
+    )
+    repo.ingest_email(parsed, ["AE-49270"], "INBOX", 1, 1, lambda _: None)
+    conn.execute(
+        "INSERT INTO emails (message_id, subject, from_addr, to_addrs, cc_addrs) "
+        "VALUES ('<old@x>', 's', 'a@x.com', '{}', '{}')"
+    )
+    old = conn.execute("SELECT id FROM emails WHERE message_id = '<old@x>'").fetchone()
+    assert old is not None
+    assert repo.set_thread_headers(old["id"], "<q@x>", ["<q@x>"]) is True
+    assert repo.set_thread_headers(old["id"], "", []) is False
+    conn.execute(
+        "INSERT INTO shipment_emails (shipment_id, email_id) "
+        "SELECT s.id, %s FROM shipments s WHERE s.code = 'AE-49270'",
+        (old["id"],),
+    )
+    detail = reader.get_shipment_detail("AE-49270")
+    assert detail is not None
+    by_id = {e.message_id: e for e in detail.emails}
+    assert by_id["<new@x>"].in_reply_to == "<p@x>"
+    assert by_id["<new@x>"].reference_ids == ["<r@x>", "<p@x>"]
+    assert by_id["<old@x>"].in_reply_to == "<q@x>"

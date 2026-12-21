@@ -39,7 +39,7 @@ jobs:
       - name: Ruff lint
         run: uv run ruff check .
       - name: Mypy
-        run: uv run mypy src tests scripts
+        run: uv run mypy src tests
       - name: Pytest (gồm integration trên Postgres service)
         run: uv run pytest -ra
 

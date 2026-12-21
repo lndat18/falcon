@@ -3,70 +3,249 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="/static/logo.png">
   <title>{% block title %}falcon{% endblock %}</title>
+  {% block head_extra %}{% endblock %}
   <style>
     :root {
       color-scheme: light dark;
-      --bg: light-dark(#f5f6f8, #14161a);
-      --card: light-dark(#ffffff, #1d2025);
-      --line: light-dark(#e2e5ea, #31363e);
-      --text: light-dark(#1b1f24, #e6e8eb);
-      --muted: light-dark(#667080, #99a2af);
-      --accent: light-dark(#1d5fd1, #7aa8ff);
-      --mail-gray: light-dark(#eef2f2, #272b31);
-      --mail-blue: light-dark(#dcebff, #1b3354);
+      --bg: light-dark(#f6f6f3, #121414);
+      --card: light-dark(#ffffff, #1a1d1d);
+      --line: light-dark(#e8e8e3, #2c3131);
+      --text: light-dark(#1c2321, #e7ebea);
+      --muted: light-dark(#5d6865, #9aa7a3);
+      --accent: light-dark(#0f766e, #5eead4);
+      --on-accent: light-dark(#ffffff, #04201d);
+      --select: light-dark(#e3f1ee, #1f3330);
+      --mail-gray: light-dark(#f0f1ed, #242828);
+      --mail-blue: light-dark(#dcefec, #173532);
+      --unread: light-dark(#c62828, #ff6b6b);
+      --shadow: light-dark(0 1px 2px rgb(16 24 22 / .04), 0 0 0 transparent);
+      --r-card: 16px; --r-ctl: 10px;
+      /* Thẻ KPI: nền pha màu rất nhạt; chữ giữ --text/--kpi-label (đủ tương phản). */
+      --kpi-label: light-dark(#44504d, #b5c0bd);
+      --kpi-1: light-dark(#e4f3f0, #16302d);
+      --kpi-2: light-dark(#fdf0e0, #33291a);
+      --kpi-3: light-dark(#e7eefb, #1b2638);
+      --kpi-4: light-dark(#f0e9fb, #292038);
+      /* Chip nhóm: nền nhạt + chữ đậm cùng sắc. */
+      --c-shipper-bg: light-dark(#dff2ef, #17302d);   --c-shipper-fg: light-dark(#0b5c55, #7fe0d4);
+      --c-agency-bg: light-dark(#e4ecfb, #1b2638);    --c-agency-fg: light-dark(#244a9c, #a9c2f5);
+      --c-airline-bg: light-dark(#efe6fb, #2a2038);   --c-airline-fg: light-dark(#6b3aa8, #cfb3f2);
+      --c-warehouse-bg: light-dark(#fbeed9, #33291a); --c-warehouse-fg: light-dark(#8a4b00, #f0c27a);
+      --c-trucker-bg: light-dark(#e3f2dd, #1f2f1a);   --c-trucker-fg: light-dark(#2d6a1c, #a6dc92);
+      --c-internal-bg: light-dark(#ebebe8, #2a2e2d);  --c-internal-fg: light-dark(#4a5350, #bcc6c3);
+      --c-unknown-bg: light-dark(#fde7e5, #3a1f1d);   --c-unknown-fg: light-dark(#a3261d, #ffaba4);
+      /* Mật độ: "vừa" là mặc định; html[data-density] ghi đè (xem DESIGN.md). */
+      --row-py: .55rem; --row-px: .9rem; --fs-table: 1em;
+      --mail-py: .45rem; --mail-gap: 0rem;
     }
+    html[data-density="compact"] { --row-py: .22rem; --row-px: .7rem; --fs-table: .93em;
+                                   --mail-py: .2rem; }
+    html[data-density="roomy"] { --row-py: .85rem; --row-px: 1.1rem; --fs-table: 1.05em;
+                                 --mail-py: .75rem; }
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--text);
            font: 14px/1.5 system-ui, "Segoe UI", sans-serif; }
-    header { background: var(--card); border-bottom: 1px solid var(--line); padding: .5rem 1.5rem; }
-    a.brand { display: inline-flex; align-items: center; gap: .8rem; color: var(--text);
-              text-decoration: none; font-weight: 700; font-size: 1.15rem;
-              letter-spacing: .3em; }
-    header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
-    a.brand img { display: block; }
-    .sync { color: var(--muted); font-size: .85rem; }
-    .sync::before { content: "●"; color: #2e9d5b; margin-right: .35rem; }
+    a { color: var(--accent); }
+    h1 { margin: 0; font-size: 1.6rem; letter-spacing: -.01em; }
+    .muted { color: var(--muted); }
+
+    /* Khung ứng dụng: sidebar trái + vùng nội dung. */
+    .app { display: flex; min-height: 100dvh; }
+    .sidebar { flex: none; width: 220px; position: sticky; top: 0; height: 100dvh; display: flex;
+               flex-direction: column; gap: .3rem; padding: 1rem .75rem; background: var(--card);
+               border-right: 1px solid var(--line); }
+    a.brand { display: flex; align-items: center; gap: .6rem; color: var(--text); text-decoration: none;
+              font-weight: 700; letter-spacing: .25em; padding: .2rem .5rem 1rem; }
+    a.brand img { display: block; width: 36px; height: auto; flex: none; }
+    .side-nav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column;
+                   gap: .15rem; }
+    .side-link { display: flex; align-items: center; gap: .65rem; width: 100%; padding: .55rem .6rem;
+                 border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--muted);
+                 font: inherit; font-weight: 500; text-decoration: none; cursor: pointer; text-align: left; }
+    .side-link:hover { background: var(--bg); color: var(--text); }
+    .side-link[aria-current="page"] { background: var(--select); color: var(--accent); font-weight: 600; }
+    .side-link svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor;
+                     stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .side-link kbd { margin-left: auto; }
+    .side-foot { margin-top: auto; padding: .5rem; }
+    .sync { color: var(--muted); font-size: .8rem; display: flex; align-items: center; gap: .4rem; }
+    .sync::before { content: "●"; color: light-dark(#2e9d5b, #4ade80); flex: none; }
     .sync-stale { color: light-dark(#b3261e, #ff8a80); font-weight: 600; }
     .sync-stale::before { color: inherit; }
-    main { max-width: 1200px; margin: 0 auto; padding: 1.2rem 1.5rem 3rem; }
-    a { color: var(--accent); }
-    h1 { margin: .2rem 0; font-size: 1.5rem; }
-    .muted { color: var(--muted); }
-    form.search { display: flex; gap: .5rem; margin: 1rem 0; }
-    input, button { font: inherit; padding: .4rem .7rem; border-radius: 6px;
+    /* Thu gọn: chỉ icon; chữ vẫn có cho trình đọc màn hình. */
+    .sr, .collapsed .label, .collapsed .side-link kbd {
+      position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+      white-space: nowrap; }
+    .collapsed { width: 64px; padding-inline: .5rem; }
+    .collapsed a.brand { justify-content: center; padding-inline: 0; }
+    .collapsed .side-link { justify-content: center; padding-inline: 0; }
+    .collapsed .side-foot { display: flex; justify-content: center; padding-inline: 0; }
+    @media (max-width: 900px) {
+      .sidebar { width: 64px; padding-inline: .5rem; }
+      .sidebar .label, .sidebar .side-link kbd { position: absolute; width: 1px; height: 1px;
+        overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+      .sidebar a.brand, .sidebar .side-link { justify-content: center; padding-inline: 0; }
+      .sidebar .side-foot { display: flex; justify-content: center; padding-inline: 0; }
+    }
+
+    main { flex: 1; min-width: 0; max-width: 1320px; margin: 0 auto; padding: 1.75rem 2rem 3rem; }
+    .page-head { display: flex; align-items: baseline; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.1rem; }
+
+    /* Thẻ KPI */
+    .kpis { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; margin-bottom: 1.25rem; }
+    @media (max-width: 1100px) { .kpis { grid-template-columns: repeat(2, 1fr); } }
+    .kpi { border-radius: var(--r-card); padding: 1rem 1.15rem; display: flex; flex-direction: column;
+           gap: .15rem; }
+    .kpi:nth-child(1) { background: var(--kpi-1); } .kpi:nth-child(2) { background: var(--kpi-2); }
+    .kpi:nth-child(3) { background: var(--kpi-3); } .kpi:nth-child(4) { background: var(--kpi-4); }
+    .kpi-label { color: var(--kpi-label); font-size: .8rem; font-weight: 600; }
+    .kpi-value { font-size: 2rem; font-weight: 700; line-height: 1.15; letter-spacing: -.02em;
+                 font-variant-numeric: tabular-nums; }
+    .kpi-note { color: var(--kpi-label); font-size: .8rem; }
+
+    .page-head #mark-all { margin-left: auto; }
+    .day-head th { padding: 0; }
+    .day-head button { width: 100%; text-align: left; border: 0; border-radius: 0; background: none;
+                       padding: .4rem .9rem; font-weight: 600; font-size: .72rem;
+                       text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+    .day-head button::before { content: "▾ "; }
+    .day-head button[aria-expanded="false"]::before { content: "▸ "; }
+    tbody.day.collapsed tr:not(.day-head) { display: none; }
+    form.search { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; }
+    input, button { font: inherit; padding: .45rem .8rem; border-radius: var(--r-ctl);
                     border: 1px solid var(--line); background: var(--card); color: var(--text); }
     input { width: 20rem; max-width: 100%; }
     button { cursor: pointer; }
-    .panel { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
-             overflow-x: auto; }
+    button:hover { border-color: var(--muted); }
+    button[type="submit"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent);
+                            font-weight: 600; }
+    /* overflow: clip (không phải auto) để th sticky bám theo trang, không bám khung cuộn. */
+    .panel { background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card);
+             box-shadow: var(--shadow); overflow: clip; }
     table { border-collapse: collapse; width: 100%; }
-    th, td { padding: .55rem .8rem; text-align: left; vertical-align: top;
+    th, td { padding: var(--row-py) var(--row-px); text-align: left; vertical-align: top;
              border-bottom: 1px solid var(--line); }
-    th { color: var(--muted); font-weight: 600; font-size: .85rem; }
+    th { color: var(--muted); font-weight: 600; font-size: .72rem; text-transform: uppercase;
+         letter-spacing: .05em; position: sticky; top: 0; background: var(--card); z-index: 1;
+         box-shadow: 0 1px 0 var(--line); padding-block: .7rem; }
+    table.shipments { table-layout: fixed; font-size: var(--fs-table); font-variant-numeric: tabular-nums; }
+    tbody tr:hover { background: var(--bg); }
+    .density { display: inline-flex; margin-left: auto; }
+    .density button { border-radius: 0; padding: .3rem .75rem; font-size: .85rem; }
+    .density button + button { margin-left: -1px; }
+    .density button:first-child { border-radius: 999px 0 0 999px; }
+    .density button:last-child { border-radius: 0 999px 999px 0; }
+    .density button[aria-pressed="true"] { background: var(--accent); color: var(--on-accent);
+                                           border-color: var(--accent); position: relative; }
+    .filter-count { align-self: center; }
+    tr[hidden] { display: none; }
+    /* Focus bàn phím: viền accent, chỉ khi dùng bàn phím. */
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+    a.row:focus-visible { outline-offset: -2px; }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after { transition: none !important; animation: none !important;
+                               scroll-behavior: auto !important; }
+    }
+    table.shipments .c-code { width: 10.5rem; }
+    table.shipments .c-n { width: 4.5rem; }
+    table.shipments .c-date { width: 9.5rem; }
+    table.shipments .c-from { width: 17rem; }
+    .clamp.from { overflow-wrap: break-word; }
+    .clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+             overflow: hidden; overflow-wrap: anywhere; }
     tbody tr:last-child td { border-bottom: 0; }
     .num { text-align: right; }
     .nowrap { white-space: nowrap; }
     .code { font-weight: 700; }
-    details.mail { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
-                   margin-bottom: .6rem; overflow: hidden; }
-    /* Màu header luân phiên giữa các mail; chữ phụ đậm hơn để dễ đọc trên nền màu. */
-    .mail-gray { --mail-head: var(--mail-gray); }
-    .mail-blue { --mail-head: var(--mail-blue); }
-    details.mail summary, details.mail dl { background: var(--mail-head);
-                                            --muted: light-dark(#4d5766, #b3bcc8); }
-    details.mail summary { cursor: pointer; padding: .7rem .9rem; }
-    .mail-head { display: inline-flex; flex-wrap: wrap; gap: .2rem 1rem; }
-    .mail-subject { display: block; margin-left: 1.1rem; font-weight: 600; }
-    .mail-body { border-top: 1px solid var(--line); padding: .7rem .9rem; }
+    /* --unread (đỏ) chỉ dành cho cảnh báo/lỗi; "chưa đọc" dùng --accent. */
+    .unread-badge { display: inline-block; min-width: 1.4rem; padding: 0 .45rem; border-radius: 999px;
+                    background: var(--accent); color: var(--on-accent); font-size: .75rem;
+                    font-weight: 700; text-align: center; margin-left: .4rem; }
+    a.code-unread { font-weight: 800; }
+    tr.unread .clamp { font-weight: 800; }
+    .truncated { padding: .6rem var(--row-px); border-top: 1px solid var(--line); }
+    #unread-total { color: var(--accent); }
+
+    /* Trang chi tiết: hai khung cao bằng viewport, mỗi khung cuộn riêng. */
+    body.fill { height: 100dvh; overflow: hidden; }
+    body.fill .app { height: 100dvh; min-height: 0; }
+    main.fill { flex: 1; min-height: 0; max-width: none; margin: 0; padding: .75rem .75rem .75rem 0;
+                display: flex; flex-direction: column; gap: .75rem; }
+    .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem;
+              padding: .6rem 1rem; border: 1px solid var(--line); border-radius: var(--r-card);
+              background: var(--card); box-shadow: var(--shadow); }
+    .topbar h1 { font-size: 1.2rem; }
+    .topbar a { text-decoration: none; font-weight: 500; }
+    .channel-tabs { display: inline-flex; flex-wrap: wrap; gap: .35rem; margin-left: auto; }
+    .channel-btn { border-radius: 999px; padding: .25rem .8rem; font-size: .85rem; }
+    .channel-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+    .channel-btn.active .muted { color: inherit; opacity: .9; }
+    #mail-dark-toggle { display: none; }
+    /* Thân mail nằm trong iframe sandbox nên không đổi màu nội dung được: chỉ làm dịu ở khung ngoài.
+       Mặc định giảm sáng; nút "Nền tối" (nhớ bằng localStorage) đảo màu cả thân mail. */
+    @media (prefers-color-scheme: dark) {
+      #mail-dark-toggle { display: inline-block; }
+      iframe.body-html { filter: brightness(.85); }
+      html.mail-dark iframe.body-html { filter: invert(1) hue-rotate(180deg) brightness(.92); }
+    }
+    .channel-btn:disabled { opacity: .5; cursor: default; }
+    #by-day[hidden], .by-tab[hidden] { display: none; }
+    .chan { display: inline-block; padding: 0 .5rem; margin-right: .3rem; border-radius: 999px;
+            font-size: .7rem; font-weight: 600; text-transform: capitalize;
+            background: var(--c-unknown-bg); color: var(--c-unknown-fg); }
+    .chan-shipper { background: var(--c-shipper-bg); color: var(--c-shipper-fg); }
+    .chan-agency { background: var(--c-agency-bg); color: var(--c-agency-fg); }
+    .chan-airline { background: var(--c-airline-bg); color: var(--c-airline-fg); }
+    .chan-warehouse { background: var(--c-warehouse-bg); color: var(--c-warehouse-fg); }
+    .chan-trucker { background: var(--c-trucker-bg); color: var(--c-trucker-fg); }
+    .chan-internal { background: var(--c-internal-bg); color: var(--c-internal-fg); }
+    .split { flex: 1; min-height: 0; display: flex; gap: .75rem; }
+    .mail-list { flex: 0 0 380px; overflow-y: auto; background: var(--card);
+                 border: 1px solid var(--line); border-radius: var(--r-card); box-shadow: var(--shadow); }
+    .reader { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+    .day > summary { cursor: pointer; padding: .4rem .9rem; font-weight: 600; font-size: .72rem;
+                     text-transform: uppercase; letter-spacing: .05em;
+                     color: var(--muted); background: var(--card); position: sticky; top: 0; z-index: 1;
+                     border-bottom: 1px solid var(--line); }
+    a.row { display: block; padding: var(--mail-py) .9rem var(--mail-py) 1.4rem; position: relative;
+            color: var(--text); text-decoration: none; border-bottom: 1px solid var(--line); }
+    a.row:hover { background: var(--bg); }
+    a.row.selected { background: var(--select); }
+    .row-top { display: flex; justify-content: space-between; gap: .6rem; }
+    .row-from { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+    .row-time { flex: none; color: var(--muted); font-size: .8rem; }
+    .row-subject { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+                   color: var(--muted); }
+    a.row.unread .row-from, a.row.unread .row-subject { font-weight: 800; color: var(--text); }
+    a.row.unread::before { content: "●"; color: var(--accent); position: absolute; left: .55rem;
+                           top: .4rem; }
+    a.row:not(.unread) .row-from { font-weight: 400; }
+    .pane { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 1rem 1.2rem;
+            background: var(--card); border: 1px solid var(--line); border-radius: var(--r-card);
+            box-shadow: var(--shadow); }
+    .pane[hidden] { display: none; }
+    .pane h2 { margin: 0 0 .6rem; font-size: 1.3rem; overflow-wrap: anywhere; }
+    .pane-head { flex: none; max-height: 45%; overflow-y: auto; }
+    .pane dl { background: var(--mail-gray); padding: .6rem .8rem; border-radius: var(--r-ctl);
+               --muted: light-dark(#4d5766, #b3bcc8); }
+    .pane .detail { display: contents; }
+    .pane ul.files { margin-top: .6rem; }
+    .pane iframe.body-html { flex: 1; min-height: 200px; height: auto; margin: .6rem 0 0; }
+    .pane pre.body { flex: 1; overflow: auto; margin: .6rem 0 0; }
+    .empty { padding: 2rem; }
+    @media (max-width: 800px) {
+      .split { flex-direction: column; }
+      .mail-list { flex: 0 0 40%; }
+    }
     dl { display: grid; grid-template-columns: max-content 1fr; gap: .1rem .8rem; margin: 0; }
-    .mail-body dl { margin: -.7rem -.9rem .7rem; padding: .7rem .9rem; }
     dt { color: var(--muted); text-align: right; }
     dd { margin: 0; overflow-wrap: anywhere; }
     pre.body { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit;
-               background: var(--bg); border-radius: 6px; padding: .8rem; }
+               background: var(--bg); border-radius: var(--r-ctl); padding: .8rem; }
     iframe.body-html { display: block; width: 100%; height: 400px; margin: .7rem 0;
-                       border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+                       border: 1px solid var(--line); border-radius: var(--r-ctl); background: #fff; }
     ul.files { list-style: none; display: flex; flex-wrap: wrap; gap: .4rem 1.5rem; margin: 0;
                padding: 0 0 .6rem; border-bottom: 1px solid var(--line); }
     ul.files li { display: flex; align-items: center; gap: .4rem; }
@@ -74,25 +253,48 @@
              text-decoration: none; overflow-wrap: anywhere; }
     a.file:hover { color: var(--accent); text-decoration: underline; }
     a.save { font-size: .85rem; }
-    .badge { background: #5f6b7a; color: #fff; border-radius: 3px; padding: 0 .3rem;
+    .badge { background: #5f6b7a; color: #fff; border-radius: 4px; padding: 0 .3rem;
              font-size: .65rem; font-weight: 700; text-transform: uppercase; }
     .badge-pdf { background: #c62828; }
     .badge-xls, .badge-xlsx, .badge-csv { background: #1e7b45; }
     .badge-doc, .badge-docx { background: #2457a6; }
   </style>
 </head>
-<body>
-<header>
-  <a class="brand" href="/">
+<body class="{% block body_class %}{% endblock %}">
+<div class="app">
+<aside class="sidebar{% block sidebar_class %}{% endblock %}">
+  <a class="brand" href="/" title="falcon">
     <img src="/static/logo.png" alt="" width="67" height="48">
-    <span>FALCON</span>
+    <span class="label">FALCON</span>
   </a>
+  <nav class="side-nav" aria-label="Main">
+    <ul>
+      <li><a class="side-link" href="/"{% block nav_current %} aria-current="page"{% endblock %} title="Shipments">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8 12 3 3 8v8l9 5 9-5V8Z"/><path d="m3 8 9 5 9-5M12 13v8"/></svg>
+        <span class="label">Shipments</span></a></li>
+      <li><a class="side-link" href="/unassigned"{% block nav_unassigned_current %}{% endblock %} title="Emails without a shipment code">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11Z"/></svg>
+        <span class="label">Unassigned</span>{% if unassigned_unread %}<span class="unread-badge" title="Unread emails without a shipment code">{{ unassigned_unread }}</span>{% endif %}</a></li>
+      <li><button type="button" class="side-link" data-open-palette aria-keyshortcuts="Control+K Meta+K"
+                  title="Bảng lệnh (Ctrl+K hoặc /)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span class="label">Search</span><kbd>Ctrl K</kbd></button></li>
+      <li><button type="button" class="side-link" data-open-shortcuts aria-keyshortcuts="?"
+                  title="Phím tắt (?)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M7 10h.01M11 10h.01M15 10h.01M8 14h8"/></svg>
+        <span class="label">Shortcuts</span><kbd>?</kbd></button></li>
+    </ul>
+  </nav>
   {% if sync %}
-  <span class="sync{{ ' sync-stale' if sync.stale }}" title="{{ sync.detail }}">{{ sync.text }}</span>
+  <div class="side-foot">
+    <span class="sync{{ ' sync-stale' if sync.stale }}" title="{{ sync.detail or sync.text }}"><span class="label">{{ sync.text }}</span></span>
+  </div>
   {% endif %}
-</header>
-<main>
+</aside>
+<main class="{% block main_class %}{% endblock %}">
 {% block content %}{% endblock %}
 </main>
+</div>
+{% include "_palette.html" %}
 </body>
 </html>

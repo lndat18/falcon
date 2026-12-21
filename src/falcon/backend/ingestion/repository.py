@@ -36,18 +36,50 @@ class IngestionRepository:
     def get_sync_state(self, folder: str) -> FolderSyncState | None:
         """Đọc con trỏ đồng bộ của folder, `None` nếu chưa có."""
         row = self._conn.execute(
-            "SELECT uidvalidity, last_uid FROM sync_state WHERE folder = %s", (folder,)
+            "SELECT uidvalidity, last_uid, all_mail FROM sync_state WHERE folder = %s", (folder,)
         ).fetchone()
         return FolderSyncState(**row) if row else None
 
     def save_sync_state(self, folder: str, uidvalidity: int, last_uid: int) -> None:
-        """Ghi (upsert) con trỏ đồng bộ của folder."""
+        """Ghi (upsert) con trỏ đồng bộ của folder, đánh dấu đã quét mọi mail (`all_mail`)."""
         self._conn.execute(
-            "INSERT INTO sync_state (folder, uidvalidity, last_uid) VALUES (%s, %s, %s) "
-            "ON CONFLICT (folder) DO UPDATE SET "
-            "uidvalidity = EXCLUDED.uidvalidity, last_uid = EXCLUDED.last_uid",
+            "INSERT INTO sync_state (folder, uidvalidity, last_uid, all_mail) "
+            "VALUES (%s, %s, %s, true) "
+            "ON CONFLICT (folder) DO UPDATE SET uidvalidity = EXCLUDED.uidvalidity, "
+            "last_uid = EXCLUDED.last_uid, all_mail = true",
             (folder, uidvalidity, last_uid),
         )
+
+    def known_uids(self, folder: str, uidvalidity: int) -> set[int]:
+        """UID của folder (đúng `uidvalidity`) đã có trong `email_sources`."""
+        rows = self._conn.execute(
+            "SELECT uid FROM email_sources WHERE folder = %s AND uidvalidity = %s",
+            (folder, uidvalidity),
+        ).fetchall()
+        return {int(row["uid"]) for row in rows}
+
+    def attach_threads_to_shipments(self) -> int:
+        """Gắn mail rời vào shipment khi cùng chuỗi reply với mail đã có mã.
+
+        Chỉ gắn khi các mail đã có mã trong chuỗi (`thread_key`) thuộc đúng một shipment;
+        chuỗi dính hai shipment trở lên thì giữ nguyên, không đoán. Idempotent.
+
+        Returns:
+            Số dòng `shipment_emails` mới.
+
+        """
+        result = self._conn.execute(
+            "WITH threads AS ("
+            "  SELECT e.thread_key, min(se.shipment_id) AS shipment_id "
+            "  FROM emails e JOIN shipment_emails se ON se.email_id = e.id "
+            "  GROUP BY e.thread_key HAVING count(DISTINCT se.shipment_id) = 1"
+            ") INSERT INTO shipment_emails (shipment_id, email_id) "
+            "SELECT t.shipment_id, e.id FROM threads t "
+            "JOIN emails e ON e.thread_key = t.thread_key "
+            "WHERE NOT EXISTS (SELECT 1 FROM shipment_emails x WHERE x.email_id = e.id) "
+            "ON CONFLICT DO NOTHING"
+        )
+        return result.rowcount
 
     def record_sync_result(self, error: str = "") -> None:
         """Ghi kết quả một lượt sync để web hiển thị.
@@ -78,7 +110,8 @@ class IngestionRepository:
 
         Args:
             parsed: Email đã parse.
-            shipment_codes: Mã shipment tìm thấy trong subject (không rỗng).
+            shipment_codes: Mã shipment tìm thấy trong subject; rỗng thì mail được lưu nhưng
+                chưa thuộc shipment nào.
             folder: Folder nguồn.
             uidvalidity: UIDVALIDITY của folder lúc fetch.
             uid: UID trong folder.
@@ -109,8 +142,8 @@ class IngestionRepository:
     def _upsert_email(self, parsed: ParsedEmail) -> tuple[int, bool]:
         row = self._conn.execute(
             "INSERT INTO emails (message_id, subject, from_addr, to_addrs, cc_addrs, sent_at, "
-            "body_text, body_html, from_name, to_names, cc_names) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
+            "body_text, body_html, from_name, to_names, cc_names, in_reply_to, reference_ids) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) "
             "ON CONFLICT (message_id) DO NOTHING RETURNING id",
             (
                 parsed.message_id,
@@ -124,6 +157,8 @@ class IngestionRepository:
                 parsed.from_name,
                 parsed.to_names,
                 parsed.cc_names,
+                parsed.in_reply_to,
+                parsed.reference_ids,
             ),
         ).fetchone()
         if row:
@@ -144,11 +179,52 @@ class IngestionRepository:
             "AND cardinality(to_names) = 0 AND cardinality(cc_names) = 0",
             (parsed.from_name, parsed.to_names, parsed.cc_names, email_id),
         )
+        self.set_thread_headers(email_id, parsed.in_reply_to, parsed.reference_ids)
         if parsed.body_html:
             self._conn.execute(
                 "UPDATE emails SET body_html = %s WHERE id = %s AND body_html = ''",
                 (parsed.body_html, email_id),
             )
+
+    def set_thread_headers(self, email_id: int, in_reply_to: str, reference_ids: list[str]) -> bool:
+        """Điền header thread cho email chưa có (không ghi đè giá trị đã điền).
+
+        Args:
+            email_id: Id email.
+            in_reply_to: Message-id trong `In-Reply-To`, rỗng nếu không có.
+            reference_ids: Các message-id trong `References`.
+
+        Returns:
+            True nếu dòng được cập nhật.
+
+        """
+        result = self._conn.execute(
+            "UPDATE emails SET in_reply_to = %s, reference_ids = %s "
+            "WHERE id = %s AND reference_ids IS NULL",
+            (in_reply_to, reference_ids, email_id),
+        )
+        return result.rowcount > 0
+
+    def emails_missing_thread_headers(self) -> list[tuple[int, str, int, int]]:
+        """Email chưa có header thread, kèm mọi nguồn IMAP của chúng.
+
+        Returns:
+            Danh sách `(email_id, folder, uidvalidity, uid)`.
+
+        """
+        rows = self._conn.execute(
+            "SELECT e.id, es.folder, es.uidvalidity, es.uid "
+            "FROM emails e JOIN email_sources es ON es.email_id = e.id "
+            "WHERE e.reference_ids IS NULL ORDER BY es.folder, es.uid, e.id"
+        ).fetchall()
+        return [(r["id"], r["folder"], r["uidvalidity"], r["uid"]) for r in rows]
+
+    def count_missing_thread_headers(self) -> int:
+        """Số email còn `reference_ids IS NULL` (kể cả email không còn nguồn nào)."""
+        row = self._conn.execute(
+            "SELECT count(*) AS n FROM emails WHERE reference_ids IS NULL"
+        ).fetchone()
+        return int(row["n"]) if row else 0
 
     def _link_shipment(self, email_id: int, code: str) -> None:
         row = self._conn.execute(

@@ -1,36 +1,56 @@
 {% extends "base.html" %}
 {% block title %}Shipments{% endblock %}
+{% block head_extra %}
+<script>
+  try { document.documentElement.dataset.density = localStorage.getItem("falcon.density") || "normal"; }
+  catch (e) { document.documentElement.dataset.density = "normal"; }
+</script>
+{% endblock %}
 {% block content %}
-<h1>Shipments</h1>
-<div class="muted">{{ shipments | length }} shipment{{ "" if shipments | length == 1 else "s" }}{% if q %} matching “{{ q }}”{% endif %}</div>
+<div class="page-head">
+  <h1>Shipments</h1>
+  <div class="muted" aria-live="polite"><span id="shown-count">{{ shipments | length }}</span> shipment{{ "" if shipments | length == 1 else "s" }}{% if q %} matching “{{ q }}”{% endif %}<span id="shown-of" hidden> (filtered from {{ shipments | length }})</span></div>
+</div>
+<section class="kpis" aria-label="Summary{% if q %} of matching shipments{% endif %}">
+  <div class="kpi"><span class="kpi-label">Shipments</span><span class="kpi-value">{{ kpi.shipments }}</span><span class="kpi-note">{{ kpi.emails }} email{{ "" if kpi.emails == 1 else "s" }} in total</span></div>
+  <div class="kpi"><span class="kpi-label">Unread emails</span><span class="kpi-value">{{ kpi.unread }}</span><span class="kpi-note">not opened yet</span></div>
+  <div class="kpi"><span class="kpi-label">Active today</span><span class="kpi-value">{{ kpi.active_today }}</span><span class="kpi-note">shipments with email sent today</span></div>
+  <div class="kpi"><span class="kpi-label">Files</span><span class="kpi-value">{{ kpi.files }}</span><span class="kpi-note">attachments in total</span></div>
+</section>
 <form class="search" method="get" action="/">
   <input type="search" name="q" value="{{ q }}" maxlength="64"
-         placeholder="Filter by code, e.g. AE-49312">
+         placeholder="Filter by code, sender or subject" aria-label="Filter shipments">
   <button type="submit">Filter</button>
   {% if q %}<a href="/">Clear filter</a>{% endif %}
+  <div class="density" role="group" aria-label="Row density">
+    <button type="button" data-set-density="compact" aria-pressed="false">Compact</button>
+    <button type="button" data-set-density="normal" aria-pressed="false">Normal</button>
+    <button type="button" data-set-density="roomy" aria-pressed="false">Roomy</button>
+  </div>
 </form>
 <div class="panel">
-  <table>
+  <table class="shipments">
+    <colgroup>
+      <col class="c-code"><col class="c-n"><col class="c-n"><col class="c-date"><col class="c-from"><col>
+    </colgroup>
     <thead>
       <tr>
-        <th>Code</th><th class="num">Emails</th><th class="num">Files</th><th>First email</th>
-        <th>Latest email</th><th>Latest sender</th><th>Latest subject</th>
+        <th>Code</th><th class="num">Emails</th><th class="num">Files</th><th>Latest email</th><th>Latest sender</th><th>Latest subject</th>
       </tr>
     </thead>
     <tbody>
     {% for s in shipments %}
-      <tr>
-        <td class="nowrap code"><a href="/shipments/{{ s.code | urlencode }}">{{ s.code }}</a></td>
+      <tr class="ship-row">
+        <td class="nowrap code"><a {% if s.unread_count %}class="code-unread" {% endif %}href="/shipments/{{ s.code | urlencode }}">{{ s.code }}</a>{% if s.unread_count %}<span class="unread-badge" title="Unread emails">{{ s.unread_count }}</span>{% endif %}</td>
         <td class="num">{{ s.email_count }}</td>
         <td class="num">{{ s.attachment_count }}</td>
-        <td class="nowrap">{{ s.first_sent_at | datetime }}</td>
         <td class="nowrap">{{ s.latest_sent_at | datetime }}</td>
-        <td>{{ s.latest_from }}</td>
-        <td>{{ s.latest_subject }}</td>
+        <td><span class="clamp from" title="{{ s.latest_from }}">{{ s.latest_from | e | replace("@", ("@<wbr>"|safe)) | replace(".", (".<wbr>"|safe)) }}</span></td>
+        <td><span class="clamp" title="{{ s.latest_subject }}">{{ s.latest_subject }}</span></td>
       </tr>
     {% else %}
       <tr>
-        <td colspan="7" class="muted">
+        <td colspan="6" class="muted">
           {% if q %}No matching shipments.{% else %}No data yet. Run
           <code>falcon sync</code> to fetch emails.{% endif %}
         </td>
@@ -39,4 +59,38 @@
     </tbody>
   </table>
 </div>
+<script>
+  (function () {
+    var root = document.documentElement;
+    var buttons = document.querySelectorAll("[data-set-density]");
+    function mark() {
+      buttons.forEach(function (b) {
+        b.setAttribute("aria-pressed", String(b.dataset.setDensity === root.dataset.density));
+      });
+    }
+    buttons.forEach(function (b) {
+      b.addEventListener("click", function () {
+        root.dataset.density = b.dataset.setDensity;
+        try { localStorage.setItem("falcon.density", b.dataset.setDensity); } catch (e) {}
+        mark();
+      });
+    });
+    mark();
+    // Lọc tức thì theo mã / người gửi / tiêu đề trên các dòng đang hiển thị.
+    var input = document.querySelector("form.search input[name=q]");
+    var rows = document.querySelectorAll("tr.ship-row");
+    var count = document.getElementById("shown-count");
+    var of = document.getElementById("shown-of");
+    input.addEventListener("input", function () {
+      var needle = input.value.trim().toLowerCase(), n = 0;
+      rows.forEach(function (r) {
+        var hit = !needle || r.textContent.toLowerCase().indexOf(needle) !== -1;
+        r.hidden = !hit;
+        if (hit) n++;
+      });
+      count.textContent = n;
+      of.hidden = !needle;
+    });
+  })();
+</script>
 {% endblock %}
