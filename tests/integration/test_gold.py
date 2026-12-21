@@ -99,6 +99,7 @@ def test_label_deleted_with_email(conn: Connection[DictRow]) -> None:
         "INSERT INTO email_gold_labels (email_id, party) VALUES (%s, 'agency')", (email_id,)
     )
     conn.execute("DELETE FROM shipment_emails WHERE email_id = %s", (email_id,))
+    conn.execute("DELETE FROM email_sources WHERE email_id = %s", (email_id,))
     conn.execute("DELETE FROM emails WHERE id = %s", (email_id,))
     assert _label_row(conn, email_id) is None
 

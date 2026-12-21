@@ -26,12 +26,12 @@ class FakePool:
         yield None
 
 
-def _email(id_: int, from_addr: str) -> EmailView:
+def _email(id_: int, from_addr: str, to_addr: str = "b@x.com") -> EmailView:
     return EmailView(
         id=id_,
         subject=f"subject {id_}",
         from_addr=from_addr,
-        to_addrs=["b@x.com"],
+        to_addrs=[to_addr],
         cc_addrs=[],
         sent_at=None,
         body_text="Dear Bob, body",
@@ -40,7 +40,7 @@ def _email(id_: int, from_addr: str) -> EmailView:
 
 
 class FakeShipments:
-    """Shipment AE-49270: email 1 từ x.com (agency theo bảng tra), email 2 địa chỉ lạ (unknown)."""
+    """Shipment AE-49270: email 1 từ x.com (agency theo bảng tra), email 2 gửi và nhận toàn địa chỉ lạ (unknown)."""
 
     def __init__(self, conn: object) -> None:
         pass
@@ -49,7 +49,7 @@ class FakeShipments:
         if code.upper() != CODE:
             return None
         return ShipmentDetail(
-            code=CODE, emails=[_email(2, "stranger@unknown.example"), _email(1, "a@x.com")]
+            code=CODE, emails=[_email(2, "stranger@unknown.example", "other@unknown.example"), _email(1, "a@x.com")]
         )
 
     def get_sync_status(self) -> None:
