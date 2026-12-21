@@ -6,3 +6,11 @@ __pycache__/
 
 src/falcon/frontend_old
 src/falcon/backend_old
+
+config/parties.toml
+
+# trạng thái pha của develop-cycle (hook)
+.claude/state/
+
+# thư mục đóng gói lớp chung của .claude (sinh bởi .claude/share.sh)
+.claude-share/

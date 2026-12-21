@@ -1,0 +1,7 @@
+default = "router"
+
+[models.router]
+model = "openai/groq/qwen/qwen3.8-27b"
+api_base = "http://localhost:20128/v1"
+api_key_env = "LLM_API_KEY"      # tên biến, không phải key
+temperature = 0.2

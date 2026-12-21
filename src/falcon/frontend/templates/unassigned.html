@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Unassigned{% endblock %}
+{% block head_extra %}
+<script>
+  try { document.documentElement.dataset.density = localStorage.getItem("falcon.density") || "normal"; }
+  catch (e) { document.documentElement.dataset.density = "normal"; }
+</script>
+{% endblock %}
+{% block nav_current %}{% endblock %}
+{% block nav_unassigned_current %} aria-current="page"{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Unassigned</h1>
+  <div class="muted" aria-live="polite">{{ unassigned.total }} email{{ "" if unassigned.total == 1 else "s" }} without a shipment code{% if q %} matching “{{ q }}”{% endif %}</div>
+  <form id="mark-all" method="post" action="/unassigned/read{% if q %}?q={{ q | urlencode }}{% endif %}"
+        {%- if not unassigned.unread_total %} hidden{% endif %}>
+    <button type="submit">{{ "Mark matching as read" if q else "Mark all as read" }}</button>
+  </form>
+</div>
+<form class="search" method="get" action="/unassigned">
+  <input type="search" name="q" value="{{ q }}" maxlength="64"
+         placeholder="Filter by sender or subject" aria-label="Filter unassigned emails">
+  <button type="submit">Filter</button>
+  {% if q %}<a href="/unassigned">Clear filter</a>{% endif %}
+</form>
+<div class="panel">
+  <table class="shipments">
+    <colgroup>
+      <col class="c-from"><col><col class="c-code"><col class="c-n"><col class="c-date">
+    </colgroup>
+    <thead>
+      <tr>
+        <th>Sender</th><th>Subject</th><th>Folder</th><th class="num">Files</th><th>Received</th>
+      </tr>
+    </thead>
+    {% set truncated = unassigned.total > unassigned.items | length %}
+    {% for group in group_emails_by_day(unassigned.items, today) %}
+    <tbody class="day">
+      <tr class="day-head">
+        {% set label = group.label %}
+        {% if truncated and loop.last %}
+          {% set label = label | replace(" messages)", "+ messages)") | replace(" message)", "+ messages)") %}
+        {% endif %}
+        <th colspan="5" scope="rowgroup"><button type="button" aria-expanded="true">{{ label }}</button></th>
+      </tr>
+      {% for m in group.emails %}
+      <tr{% if not m.is_read %} class="unread"{% endif %}>
+        {% set sender = m.from_name or m.from_addr %}
+        <td><span class="clamp from" title="{{ m.from_addr }}">{{ sender | e | replace("@", ("@<wbr>"|safe)) | replace(".", (".<wbr>"|safe)) }}</span></td>
+        <td><a class="clamp" href="/unassigned/{{ m.id }}" title="{{ m.subject }}">{{ m.subject or "(no subject)" }}</a></td>
+        <td><span class="clamp">{{ m.folders | join(", ") }}</span></td>
+        <td class="num">{{ m.attachment_count }}</td>
+        <td class="nowrap">{{ m.sent_at | datetime }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+    {% else %}
+    <tbody>
+      <tr>
+        <td colspan="5" class="muted">
+          {% if q %}No matching emails.{% else %}No emails without a shipment code.{% endif %}
+        </td>
+      </tr>
+    </tbody>
+    {% endfor %}
+  </table>
+  {% if unassigned.total > unassigned.items | length %}
+  <p class="muted truncated">Showing newest {{ limit }} of {{ unassigned.total }}. Use the filter to narrow the list.</p>
+  {% endif %}
+</div>
+<script>
+  document.querySelectorAll("tbody.day .day-head button").forEach(function (button) {
+    button.addEventListener("click", function () {
+      var collapsed = button.closest("tbody").classList.toggle("collapsed");
+      button.setAttribute("aria-expanded", String(!collapsed));
+    });
+  });
+</script>
+{% endblock %}

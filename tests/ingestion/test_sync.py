@@ -43,8 +43,16 @@ class FakeRepository:
     def get_sync_state(self, folder: str) -> FolderSyncState | None:
         return self.state.get(folder)
 
+    def known_uids(self, folder: str, uidvalidity: int) -> set[int]:
+        return {u for f, v, u in self.sources if f == folder and v == uidvalidity}
+
     def save_sync_state(self, folder: str, uidvalidity: int, last_uid: int) -> None:
-        self.state[folder] = FolderSyncState(uidvalidity=uidvalidity, last_uid=last_uid)
+        self.state[folder] = FolderSyncState(
+            uidvalidity=uidvalidity, last_uid=last_uid, all_mail=True
+        )
+
+    def attach_threads_to_shipments(self) -> int:
+        return 0
 
     def ingest_email(
         self,
@@ -73,7 +81,7 @@ class FakeSource:
     def __init__(self) -> None:
         self.folders: dict[str, tuple[int, int, dict[int, EmailMessage]]] = {}
         self.current = ""
-        self.searches: list[tuple[str, int, str]] = []
+        self.searches: list[tuple[str, int]] = []
         self.fetched: list[tuple[str, int]] = []
 
     def add_folder(
@@ -86,8 +94,8 @@ class FakeSource:
         validity, uidnext, _ = self.folders[folder]
         return FolderStatus(uidvalidity=validity, uidnext=uidnext)
 
-    def search_subject_since(self, min_uid: int, subject_fragment: str) -> list[int]:
-        self.searches.append((self.current, min_uid, subject_fragment))
+    def search_since(self, min_uid: int) -> list[int]:
+        self.searches.append((self.current, min_uid))
         mails = self.folders[self.current][2]
         uids = sorted(u for u in mails if u >= min_uid)
         # IMAP `N:*` luôn trả ít nhất mail cuối cùng dù UID < N.
@@ -114,8 +122,8 @@ def test_sync_stores_and_advances_cursor(tmp_path: Path, make_message: MessageFa
 
     assert result.ok
     assert result.stored == 2
-    assert repo.state["INBOX"] == FolderSyncState(uidvalidity=7, last_uid=2)
-    assert source.searches == [("INBOX", 1, "AE-")]
+    assert repo.state["INBOX"] == FolderSyncState(uidvalidity=7, last_uid=2, all_mail=True)
+    assert source.searches == [("INBOX", 1)]
     assert repo.links == {("AE-49270", "<a>"), ("AE-11111", "<b>")}
 
 
@@ -146,7 +154,7 @@ def test_new_mail_after_first_sync_is_fetched(tmp_path: Path, make_message: Mess
     result = sync_folder(source, _repo(repo), "INBOX", tmp_path)
 
     assert result.stored == 1
-    assert source.searches[-1] == ("INBOX", 2, "AE-")
+    assert source.searches[-1] == ("INBOX", 2)
     assert repo.state["INBOX"].last_uid == 2
 
 
@@ -165,11 +173,11 @@ def test_uidvalidity_change_rescans_without_duplicates(
     )
     result = sync_folder(source, _repo(repo), "INBOX", tmp_path)
 
-    assert source.searches[-1] == ("INBOX", 1, "AE-")
+    assert source.searches[-1] == ("INBOX", 1)
     assert result.stored == 0
     assert result.already_present == 2
     assert len(repo.emails) == 2
-    assert repo.state["INBOX"] == FolderSyncState(uidvalidity=8, last_uid=2)
+    assert repo.state["INBOX"] == FolderSyncState(uidvalidity=8, last_uid=2, all_mail=True)
     assert {s[1] for s in repo.sources} == {7, 8}
 
 
@@ -188,16 +196,19 @@ def test_same_mail_in_two_folders_is_one_email(
     assert repo.sources == {("INBOX", 1, 1), ("Sent Items", 5, 9)}
 
 
-def test_mail_without_valid_code_is_skipped(tmp_path: Path, make_message: MessageFactory) -> None:
+def test_mail_without_valid_code_is_stored_as_unassigned(
+    tmp_path: Path, make_message: MessageFactory
+) -> None:
+    """Unassigned mục 6: mail không có mã hợp lệ được lưu, đếm vào stored_unassigned."""
     repo, source = FakeRepository(), FakeSource()
-    # SEARCH khớp substring "AE-" nhưng không phải mã hợp lệ.
     source.add_folder("INBOX", 1, 2, {1: make_message(subject="Meeting AE-12")})
 
     result = sync_folder(source, _repo(repo), "INBOX", tmp_path)
 
     assert result.ok
-    assert result.skipped_no_code == 1
-    assert repo.emails == {}
+    assert (result.stored, result.stored_unassigned) == (1, 1)
+    assert len(repo.emails) == 1
+    assert repo.links == set()
     assert repo.state["INBOX"].last_uid == 1
 
 
@@ -353,7 +364,7 @@ def test_full_rescan_ignores_cursor(tmp_path: Path, make_message: MessageFactory
 
     result = sync_folder(source, _repo(repo), "INBOX", tmp_path, full=True)
 
-    assert source.searches[-1] == ("INBOX", 1, "AE-")
+    assert source.searches[-1] == ("INBOX", 1)
     assert (result.stored, result.already_present) == (0, 1)
 
 

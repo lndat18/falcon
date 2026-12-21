@@ -1,22 +1,25 @@
-"""FastAPI app chỉ đọc: danh sách shipment, chi tiết shipment, tải file đính kèm."""
+"""FastAPI app: danh sách shipment, chi tiết shipment, tải file đính kèm."""
 
 import re
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any
+from urllib.parse import quote
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi import Path as PathParam
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from psycopg import Connection
 from psycopg.rows import DictRow
 from psycopg_pool import ConnectionPool
 
-from falcon.backend.shipments.models import INLINE_IMAGE_TYPES, StoredAttachment
-from falcon.backend.shipments.repository import ShipmentRepository
+from falcon.backend import ShipmentRepository
+from falcon.backend.shipments import load_party_directory
+from falcon.backend.shipments.models import INLINE_IMAGE_TYPES, ShipmentSummary, StoredAttachment
 from falcon.backend.storage.attachments import attachment_path
+from falcon.frontend.channel_view import build_channel_view
 from falcon.frontend.formatting import (
     contacts,
     describe_sync,
@@ -26,7 +29,9 @@ from falcon.frontend.formatting import (
     file_extension,
     format_datetime,
     format_full_datetime,
+    format_row_time,
     format_size,
+    group_emails_by_day,
     stale_after,
 )
 
@@ -48,6 +53,7 @@ _VIEWABLE_TYPES = {
     "csv": "text/plain; charset=utf-8",
     "log": "text/plain; charset=utf-8",
 }
+UNASSIGNED_LIMIT = 500
 AttachmentId = Annotated[int, PathParam(ge=1, le=_MAX_BIGINT)]
 
 
@@ -64,6 +70,54 @@ def sanitize_filename(filename: str) -> str:
     """
     cleaned = _UNSAFE_FILENAME_CHARS.sub("_", filename).strip(" .")
     return cleaned or "attachment"
+
+
+def _redirect_target(shipments: list[ShipmentSummary], query: str) -> str | None:
+    """Chọn shipment cần nhảy thẳng tới khi filter chỉ ra một lô hàng.
+
+    Args:
+        shipments: Kết quả filter.
+        query: Chuỗi filter người dùng gõ.
+
+    Returns:
+        Mã shipment chuẩn trong DB nếu `query` trùng đúng một mã (không phân biệt
+        hoa/thường) hoặc filter chỉ còn một kết quả; ngược lại `None`. Không có `query`
+        thì không bao giờ nhảy, để `/` luôn là trang danh sách.
+
+    """
+    wanted = query.strip().casefold()
+    if not wanted:
+        return None
+    for shipment in shipments:
+        if shipment.code.casefold() == wanted:
+            return shipment.code
+    if len(shipments) == 1:
+        return shipments[0].code
+    return None
+
+
+def list_kpis(shipments: list[ShipmentSummary], today: date) -> dict[str, int]:
+    """Tính số liệu thẻ KPI từ chính danh sách đang hiển thị (không truy vấn thêm).
+
+    Args:
+        shipments: Các lô ở trang danh sách (đã lọc nếu có `q`).
+        today: Ngày hiện tại theo múi giờ máy chạy web.
+
+    Returns:
+        `shipments`, `emails`, `unread`, `active_today` (lô có email gửi hôm nay), `files`.
+
+    """
+    return {
+        "shipments": len(shipments),
+        "emails": sum(s.email_count for s in shipments),
+        "unread": sum(s.unread_count for s in shipments),
+        "active_today": sum(
+            1
+            for s in shipments
+            if s.latest_sent_at and s.latest_sent_at.astimezone().date() == today
+        ),
+        "files": sum(s.attachment_count for s in shipments),
+    }
 
 
 def create_app(
@@ -91,10 +145,12 @@ def create_app(
         email_document=email_document,
         display_name=display_name,
         file_extension=file_extension,
+        row_time=format_row_time,
     )
     templates.env.globals.update(
         contacts=contacts,
         file_attachments=file_attachments,
+        group_emails_by_day=group_emails_by_day,
         viewable_extensions=frozenset(_VIEWABLE_TYPES),
     )
 
@@ -102,14 +158,43 @@ def create_app(
         request: Request, repo: ShipmentRepository, name: str, context: dict[str, Any]
     ) -> HTMLResponse:
         sync = describe_sync(repo.get_sync_status(), datetime.now(UTC), sync_limit)
-        return templates.TemplateResponse(request, name, {**context, "sync": sync})
+        extra = {"sync": sync, "unassigned_unread": repo.count_unassigned_unread()}
+        return templates.TemplateResponse(request, name, {**context, **extra})
 
     @app.get("/", response_class=HTMLResponse)
-    def list_shipments(request: Request, q: str = Query(default="", max_length=64)) -> HTMLResponse:
+    def list_shipments(request: Request, q: str = Query(default="", max_length=64)) -> Response:
         with pool.connection() as conn:
             repo = ShipmentRepository(conn)
-            context = {"shipments": repo.list_shipments(q), "q": q}
-            return render(request, repo, "shipments.html", context)
+            shipments = repo.list_shipments(q)
+            target = _redirect_target(shipments, q)
+            if target is not None:
+                return RedirectResponse(f"/shipments/{quote(target)}", status_code=303)
+            context = {
+                "shipments": shipments,
+                "q": q,
+                "kpi": list_kpis(shipments, date.today()),
+            }
+            response = render(request, repo, "shipments.html", context)
+        # Bấm Back từ trang chi tiết phải tải lại để cập nhật màu đã đọc.
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.get("/api/shipment-codes")
+    def shipment_codes() -> JSONResponse:
+        """Danh sách mã lô cho bảng lệnh (Ctrl+K); không có nội dung email."""
+        with pool.connection() as conn:
+            shipments = ShipmentRepository(conn).list_shipments()
+        payload = [
+            {
+                "code": s.code,
+                "email_count": s.email_count,
+                "unread_count": s.unread_count,
+                "latest_sent_at": s.latest_sent_at.isoformat() if s.latest_sent_at else None,
+            }
+            for s in shipments
+        ]
+        # Cache ở trình duyệt đủ ngắn để mở bảng lệnh liên tục không gọi lại DB.
+        return JSONResponse(payload, headers={"Cache-Control": "private, max-age=30"})
 
     @app.get("/shipments/{code}", response_class=HTMLResponse)
     def shipment_detail(request: Request, code: str) -> HTMLResponse:
@@ -118,7 +203,61 @@ def create_app(
             detail = repo.get_shipment_detail(code)
             if detail is None:
                 raise HTTPException(status_code=404, detail="Shipment not found")
-            return render(request, repo, "shipment_detail.html", {"shipment": detail})
+            context = {
+                "shipment": detail,
+                "today": date.today(),
+                "channels": build_channel_view(detail.emails, load_party_directory()),
+            }
+            return render(request, repo, "shipment_detail.html", context)
+
+    @app.get("/unassigned", response_class=HTMLResponse)
+    def list_unassigned(request: Request, q: str = Query(default="", max_length=64)) -> Response:
+        with pool.connection() as conn:
+            repo = ShipmentRepository(conn)
+            context = {
+                "unassigned": repo.list_unassigned(q, UNASSIGNED_LIMIT),
+                "q": q,
+                "limit": UNASSIGNED_LIMIT,
+                "today": date.today(),
+            }
+            response = render(request, repo, "unassigned.html", context)
+        # Bấm Back từ trang chi tiết phải tải lại để cập nhật dấu đã đọc.
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    @app.post("/unassigned/read")
+    def mark_unassigned_read(q: str = Query(default="", max_length=64)) -> RedirectResponse:
+        with pool.connection() as conn:
+            ShipmentRepository(conn).mark_unassigned_read(q)
+        target = f"/unassigned?q={quote(q, safe='')}" if q else "/unassigned"
+        return RedirectResponse(target, status_code=303)
+
+    @app.get("/unassigned/{email_id}", response_class=HTMLResponse)
+    def unassigned_detail(request: Request, email_id: AttachmentId) -> Response:
+        with pool.connection() as conn:
+            repo = ShipmentRepository(conn)
+            code = repo.get_email_shipment_code(email_id)
+            if code is not None:
+                return RedirectResponse(f"/shipments/{quote(code)}", status_code=303)
+            email = repo.get_unassigned_email(email_id)
+            if email is None:
+                raise HTTPException(status_code=404, detail="Email not found")
+            return render(
+                request, repo, "unassigned_detail.html", {"email": email, "today": date.today()}
+            )
+
+    @app.post("/emails/{email_id}/read", status_code=204)
+    def mark_email_read(email_id: AttachmentId) -> Response:
+        with pool.connection() as conn:
+            ShipmentRepository(conn).mark_email_read(email_id)
+        return Response(status_code=204)
+
+    @app.post("/shipments/{code}/read")
+    def mark_shipment_read(code: str) -> RedirectResponse:
+        with pool.connection() as conn:
+            if not ShipmentRepository(conn).mark_shipment_read(code):
+                raise HTTPException(status_code=404, detail="Shipment not found")
+        return RedirectResponse(f"/shipments/{quote(code)}", status_code=303)
 
     @app.get("/health")
     def health() -> JSONResponse:

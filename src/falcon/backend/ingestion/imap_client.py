@@ -10,11 +10,15 @@ import re
 from datetime import date
 from email import message_from_bytes, policy
 from email.message import EmailMessage
+from email.parser import BytesHeaderParser
 
 from falcon.backend.config import ImapConfig
+from falcon.backend.ingestion.folders import FolderInfo
 from falcon.backend.ingestion.models import FolderStatus
+from falcon.backend.ingestion.thread_headers import parse_thread_headers
 
 _FOLDER_RE = re.compile(rb'\((?P<flags>.*?)\) "(?P<delim>.*?)" (?P<name>.*)')
+_UID_RE = re.compile(rb"UID (\d+)")
 # IMAP bắt buộc tên tháng tiếng Anh; không dùng strftime("%b") vì phụ thuộc locale.
 _IMAP_MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
@@ -38,7 +42,7 @@ class ImapClient:
         Args:
             config: Thông tin đăng nhập.
             timeout: Timeout kết nối (giây).
-            since: Nếu có, `search_subject_since` chỉ trả mail server nhận từ ngày này.
+            since: Nếu có, `search_since` chỉ trả mail server nhận từ ngày này.
 
         """
         self._config = config
@@ -80,15 +84,20 @@ class ImapClient:
 
     def list_folders(self) -> list[str]:
         """Liệt kê tên các folder IMAP."""
+        return [info.name for info in self.list_folder_infos()]
+
+    def list_folder_infos(self) -> list[FolderInfo]:
+        """Liệt kê folder kèm cờ (chữ thường) và tên nguyên văn."""
         typ, data = self.conn.list()
         if typ != "OK":
             raise imaplib.IMAP4.error(f"LIST thất bại: {typ}")
-        folders = []
+        infos = []
         for raw in data:
             m = _FOLDER_RE.match(raw) if isinstance(raw, bytes) else None
             if m:
-                folders.append(m["name"].decode().strip('"'))
-        return folders
+                flags = frozenset(m["flags"].decode().lower().split())
+                infos.append(FolderInfo(name=m["name"].decode().strip('"'), flags=flags))
+        return infos
 
     def search(self, folder: str, *criteria: str) -> list[bytes]:
         """Tìm UID theo tiêu chí IMAP.
@@ -127,13 +136,12 @@ class ImapClient:
             uidnext=self._read_select_value("UIDNEXT"),
         )
 
-    def search_subject_since(self, min_uid: int, subject_fragment: str) -> list[int]:
-        """Tìm UID >= min_uid có tiêu đề chứa chuỗi con; folder phải được mở trước.
+    def search_since(self, min_uid: int) -> list[int]:
+        """Tìm UID >= min_uid (và từ ngày `since` nếu có); folder phải được mở trước.
 
         Args:
             min_uid: UID nhỏ nhất cần lấy. Server luôn trả thêm mail cuối với
                 cú pháp `N:*`, nên người gọi phải tự lọc UID nhỏ hơn.
-            subject_fragment: Chuỗi con (không có dấu nháy) cần khớp trong tiêu đề.
 
         Returns:
             Danh sách UID tăng dần.
@@ -145,8 +153,6 @@ class ImapClient:
             None,  # type: ignore[arg-type]  # typeshed thiếu None cho charset
             "UID",
             f"{min_uid}:*",
-            "SUBJECT",
-            f'"{subject_fragment}"',
             *date_criteria,
         )
         if typ != "OK":
@@ -166,3 +172,34 @@ class ImapClient:
         if typ != "OK" or not data or data[0] is None:
             raise imaplib.IMAP4.error(f"FETCH UID {uid!r} thất bại")
         return message_from_bytes(data[0][1], policy=policy.default)
+
+    def fetch_thread_headers(self, uids: list[int]) -> dict[int, tuple[str, list[str]]]:
+        """Tải chỉ `In-Reply-To`/`References` của nhiều UID (BODY.PEEK, không đổi cờ đã đọc).
+
+        Folder phải được mở trước. UID không còn trên server không có trong kết quả.
+
+        Args:
+            uids: Danh sách UID cần lấy.
+
+        Returns:
+            `{uid: (in_reply_to, reference_ids)}`.
+
+        """
+        if not uids:
+            return {}
+        typ, data = self.conn.uid(
+            "FETCH",
+            ",".join(str(uid) for uid in uids),
+            "(UID BODY.PEEK[HEADER.FIELDS (IN-REPLY-TO REFERENCES)])",
+        )
+        if typ != "OK":
+            raise imaplib.IMAP4.error(f"FETCH header thất bại: {typ}")
+        parser = BytesHeaderParser(policy=policy.default)
+        result: dict[int, tuple[str, list[str]]] = {}
+        for item in data:
+            if not isinstance(item, tuple):
+                continue
+            match = _UID_RE.search(item[0])
+            if match:
+                result[int(match[1])] = parse_thread_headers(parser.parsebytes(item[1]))
+        return result

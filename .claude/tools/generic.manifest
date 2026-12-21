@@ -1,0 +1,18 @@
+# Danh sách file thuộc LỚP DÙNG CHUNG (đường dẫn tương đối với .claude/; thư mục kết thúc bằng "/").
+# Chỉ file ở đây được mang sang project khác. Kiểm tra: .claude/tools/share.sh check
+README.md
+project.template.md
+agents/tester.md
+agents/reviewer.md
+agents/debugger.md
+skills/architect/
+skills/implement/
+skills/develop-cycle/
+skills/eval-pipeline/
+skills/coding-convention/
+skills/setup-project/
+hooks/
+tools/share.py
+tools/share.sh
+tools/generic.manifest
+tools/settings.generic.json

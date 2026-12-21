@@ -7,6 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field
 # Loại ảnh web hiển thị được ngay trong thân mail. Không có SVG vì SVG chạy được script.
 INLINE_IMAGE_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/bmp", "image/webp"})
 
+# Mail nằm trong các folder này là mail mình gửi đi, không bao giờ tính là "chưa đọc".
+SENT_FOLDERS = frozenset({"Sent Items"})
+
 
 class ShipmentSummary(BaseModel):
     """Một hàng ở trang danh sách shipment."""
@@ -18,6 +21,7 @@ class ShipmentSummary(BaseModel):
     latest_sent_at: datetime | None
     latest_subject: str
     latest_from: str
+    unread_count: int = 0
 
 
 class AttachmentInfo(BaseModel):
@@ -55,6 +59,10 @@ class EmailView(BaseModel):
     body_text: str
     body_html: str = ""
     attachments: list[AttachmentInfo]
+    is_read: bool = True
+    message_id: str = ""
+    in_reply_to: str | None = None  # None = chưa backfill
+    reference_ids: list[str] | None = None
 
 
 class SyncStatus(BaseModel):
@@ -70,3 +78,31 @@ class ShipmentDetail(BaseModel):
 
     code: str
     emails: list[EmailView]
+
+
+class UnassignedSummary(BaseModel):
+    """Một hàng ở trang mail chưa có mã shipment."""
+
+    id: int
+    subject: str
+    from_addr: str
+    from_name: str = ""
+    sent_at: datetime | None
+    folders: list[str]
+    attachment_count: int
+    is_read: bool
+
+
+class UnassignedList(BaseModel):
+    """Danh sách mail rời đã cắt theo `limit`.
+
+    Attributes:
+        items: Mail mới nhất trước, tối đa `limit`.
+        total: Tổng số mail rời khớp bộ lọc (không bị cắt).
+        unread_total: Số mail rời chưa đọc, không phụ thuộc bộ lọc.
+
+    """
+
+    items: list[UnassignedSummary]
+    total: int
+    unread_total: int

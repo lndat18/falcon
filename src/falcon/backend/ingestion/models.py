@@ -30,6 +30,8 @@ class ParsedEmail(BaseModel):
     sent_at: datetime | None
     body_text: str = Field(repr=False)
     body_html: str = Field(default="", repr=False)  # chưa lọc, không tin cậy
+    in_reply_to: str = ""
+    reference_ids: list[str] = Field(default_factory=list)
     attachments: list[ParsedAttachment]
 
 
@@ -38,6 +40,7 @@ class FolderSyncState(BaseModel):
 
     uidvalidity: int
     last_uid: int
+    all_mail: bool = True  # False: con trỏ cũ chỉ quét mail có mã, không dùng để resume
 
 
 class FolderStatus(BaseModel):

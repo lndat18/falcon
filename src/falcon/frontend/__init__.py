@@ -1,1 +1,1 @@
-"""Đầu việc 2: web UI chỉ đọc, hiển thị shipment và email đã lưu."""
+"""Đầu việc 2: web UI, hiển thị shipment và email đã lưu."""

@@ -50,7 +50,9 @@
       "Bash(cut *)",
       "Bash(jq *)",
       "Bash(tree *)",
-      "Bash(source .venv/bin/activate*)"
+      "Bash(source .venv/bin/activate*)",
+      "Bash(psql:*)",
+      "Bash(python3 .claude/hooks/set-phase.py *)"
     ],
     "deny": [
       "Bash(git push --force*)",
@@ -82,6 +84,60 @@
       "Bash(grep * .env)",
       "Bash(source .env*)",
       "Bash(. .env*)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|MultiEdit|Write|NotebookEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/guard-paths.py\" lock-tests",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "if": "Bash(git commit *)",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/block-secret-commit.py\"",
+            "timeout": 30
+          },
+          {
+            "type": "command",
+            "if": "Bash(git add *)",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/block-secret-commit.py\"",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|MultiEdit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/format-after-edit.py\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"${CLAUDE_PROJECT_DIR}/.claude/hooks/stop-gate.py\"",
+            "timeout": 900
+          }
+        ]
+      }
     ]
   }
 }

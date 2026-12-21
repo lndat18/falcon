@@ -6,7 +6,10 @@ x-app: &app
   build: .
   image: falcon-app:local
   init: true  # để docker stop dừng ngay, không phải chờ 10 giây
-  env_file: .env
+  # Khóa nào trùng thì file sau thắng: .env ghi đè config/sync.toml.
+  env_file:
+    - config/sync.toml
+    - .env
   environment:
     # Ghi đè giá trị trong .env: trong Docker, database tên là `postgres`, file ở /data.
     DATABASE_URL: postgresql://${POSTGRES_USER:-falcon}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-falcon}
@@ -14,6 +17,8 @@ x-app: &app
     TZ: ${TZ:-America/New_York}  # múi giờ hiển thị trên web, giống Windows của máy này
   volumes:
     - ${DATA_DIR_HOST:?Thêm DATA_DIR_HOST vào file .env}:/data
+    # Bảng vai trò shipper/agency/airline/internal (nằm ngoài repo, xem parties.example.toml).
+    - ./config/parties.toml:/app/config/parties.toml:ro
   logging:
     driver: json-file
     options: {max-size: 10m, max-file: "3"}

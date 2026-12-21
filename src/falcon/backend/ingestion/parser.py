@@ -7,6 +7,7 @@ from email.utils import getaddresses, parsedate_to_datetime
 from html.parser import HTMLParser
 
 from falcon.backend.ingestion.models import ParsedAttachment, ParsedEmail
+from falcon.backend.ingestion.thread_headers import parse_thread_headers
 
 _SKIPPED_HTML_TAGS = frozenset({"script", "style"})
 
@@ -176,6 +177,7 @@ def parse_email(message: EmailMessage) -> ParsedEmail:
     from_name, from_addr = senders[0] if senders else ("", "")
     to, cc = _contacts(message, "To"), _contacts(message, "Cc")
     body_text, body_html = _extract_body(message)
+    in_reply_to, reference_ids = parse_thread_headers(message)
     return ParsedEmail(
         message_id=_message_id(message),
         subject=_header_text(message, "Subject"),
@@ -188,5 +190,7 @@ def parse_email(message: EmailMessage) -> ParsedEmail:
         sent_at=_parse_sent_at(message),
         body_text=body_text,
         body_html=body_html,
+        in_reply_to=in_reply_to,
+        reference_ids=reference_ids,
         attachments=_extract_attachments(message),
     )
