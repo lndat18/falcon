@@ -2,24 +2,30 @@
 
 ## Mục tiêu dự án (falcon)
 
-Agent hỗ trợ team Baylink (forwarder air freight xuất từ Mỹ) xử lý email theo từng lô hàng, đích cuối là **book trucker**:
+Agent hỗ trợ team Baylink (forwarder air freight xuất từ Mỹ) xử lý email theo từng lô hàng, đích cuối là **book trucker**. Nguyên tắc: **code trước, LLM sau**; mỗi bước phải **đo được** trên nhãn người duyệt rồi mới sang bước sau.
 
-1. **Đọc email** từ mail server của team (IMAP), gom theo mã shipment trong subject (ví dụ `AE-49270`).
-2. **Phân nhóm** từng email theo bên liên quan (6 nhóm, xem dưới).
-3. **Làm sạch** email: bỏ phần trích dẫn, boilerplate, gom chữ ký thành thẻ liên hệ.
-4. **Trích xuất** thông tin lô hàng (rộng: thông tin báo giá trucker, booking airline, AWB, consignee...).
-5. **Lấy giá** từ 5 broker/portal, **so sánh và gợi ý**, **book** khi user đồng ý.
+| # | Bước | Cách làm | Branch |
+| --- | --- | --- | --- |
+| 1 | Đọc email IMAP → PostgreSQL, gom theo mã shipment trong subject (`AE-49471`) | code | (đã xong) |
+| 2 | Phân nhóm từng email bằng **code**: bảng tra + cho điểm (mục "6 nhóm"); user duyệt nhãn chuẩn trên web, đo độ phủ và độ đúng | code | `classification_code_*` |
+| 3 | Chuyển bảng tra (`config/parties.toml`) vào PostgreSQL, kèm lịch sử xác nhận | code | `parties_code_db` |
+| 4 | Làm sạch input cho LLM: bỏ trích dẫn, boilerplate, gom chữ ký (mức đủ dùng) | code phục vụ LLM | `classification_llm_*` |
+| 5 | Opus gợi ý nhóm cho địa chỉ lạ và email `conflict`, kèm bằng chứng → **user duyệt** (human in the loop) → ghi vào bảng tra | LLM + người | `classification_llm_*` |
+| 6 | Opus đúc kết các gợi ý đã duyệt thành rubric markdown (dấu hiệu, ví dụ, có version) → Haiku dùng rubric; không tự tin thì hỏi user. Đo trên shipment giữ riêng | LLM + người | `classification_llm_*` |
+| 7 | Phân nhóm đủ chính xác thì dạy Opus **trích xuất** thông tin lô hàng (báo giá trucker, booking airline, AWB, consignee...), rồi chuyển cho Haiku tương tự | LLM | `extraction_llm_*` |
+| 8 | Lấy giá 5 broker/portal, so sánh, gợi ý | code | `quote_code_*` |
+| 9 | Book theo lựa chọn user (làm sau cùng) | code + xác nhận của user | `booking_code_*` |
 
-**Trọng tâm hiện tại: bước 2–3 phải đúng trước**, rồi mới làm trích xuất. Lấy giá/book chưa làm.
+Ngưỡng chuyển bước (đề xuất, chỉnh khi có số liệu): code đúng ≥ 98% trên email đã gán nhóm; Haiku đúng ≥ 95% trên shipment giữ riêng.
 
-## Pipeline xử lý email (đang xây)
+## Pipeline xử lý email của một shipment
 
 ```
 Email của 1 shipment (đánh số #1..#N theo thời gian gửi)
-  → (0) Làm sạch từng email: bỏ trích dẫn, boilerplate, gom chữ ký thành thẻ liên hệ
-  → (1) Gán mỗi email vào 1 trong 6 nhóm
-  → (2) Gọt dữ liệu theo nhóm
-  → (3) Agent trích xuất thông tin, mỗi giá trị kèm số email nguồn (#7)
+  → (1) Gán nhóm bằng code (bảng tra + điểm); địa chỉ lạ/hòa điểm → unknown/conflict
+  → (2) Làm sạch input cho LLM (bỏ trích dẫn, boilerplate, gom chữ ký)
+  → (3) LLM gợi ý nhóm cho unknown/conflict → user duyệt → bổ sung bảng tra
+  → (4) Gọt dữ liệu theo nhóm, agent trích xuất thông tin, mỗi giá trị kèm số email nguồn (#7)
 ```
 
 ### 6 nhóm (party)
@@ -60,14 +66,14 @@ Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature
 - Gán nhóm từng email bằng code (`group_email` + `config/parties.toml`), hiện ở tab trên web. Đọc thân thư thô (6 dòng đầu, để tìm lời chào), không dùng LLM.
 - Làm sạch email cho input trích xuất (`agent/extraction/`).
 
-**Việc kế tiếp, theo thứ tự**
+**Đang làm và việc kế tiếp** (số bước theo bảng "Mục tiêu dự án")
 
-1. `classification_llm_input`: kiểm tra trên email thật xem input gửi Opus đã đủ sạch chưa, sửa chỗ sót.
-2. `classification_llm_v3`: Opus gợi ý nhóm cho địa chỉ lạ (`classification_spec_v2.md`; bản bổ sung mục 13–14 và bản nháp code nằm trên máy, chưa merge, chưa qua test-first/review, chưa gọi model thật).
-3. Rubric cho Haiku (**chưa có spec**): Opus đọc email đã sạch của nhiều shipment → file markdown (dấu hiệu từng nhóm, ví dụ, trường hợp dễ nhầm) → Haiku dùng để phân nhóm → đo với nhãn user duyệt. File chứa tên khách nên nằm ngoài git (`DATA_DIR`).
-4. Chuyển dữ liệu `config/parties.toml` vào database (**chưa có spec**).
+- Bước 2, `classification_code_eval`: nhãn chuẩn trên web + `falcon parties eval` (`backend/shipments/classification_eval_spec.md`, Approved). Đo 2026-12-21: code gán `unknown` cho 83,7% email vì bảng tra mới có 8 domain/1 địa chỉ; 50 domain lạ phổ biến nhất phủ 82% lần xuất hiện.
+- Bước 3: chưa có spec.
+- Bước 4–5: spec `agent/classification/classification_spec_v2.md`; có bản nháp code trên máy (chưa merge, chưa qua test-first/review, chưa gọi model thật). Branch `classification_llm_input`, `classification_llm_v3` sẽ gộp lại khi làm.
+- Bước 6: chưa có spec. Rubric chứa dấu hiệu chung, không ghi tên khách; lưu ngoài git (`DATA_DIR`).
 
-Chưa làm: trích xuất đầy đủ, lấy giá, book.
+Chưa làm: bước 7–9.
 
 ## Đặt tên branch
 
