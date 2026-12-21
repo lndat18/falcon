@@ -64,11 +64,12 @@ Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature
 
 - Sync IMAP → PostgreSQL mọi mail; web xem theo shipment, trang Unassigned, đánh dấu đã đọc.
 - Gán nhóm từng email bằng code (`group_email` + `config/parties.toml`), hiện ở tab trên web. Đọc thân thư thô (6 dòng đầu, để tìm lời chào), không dùng LLM.
+- Nhãn chuẩn và đo (bước 2, `backend/shipments/classification_eval_spec.md`): user chọn nhóm đúng từng email trên trang shipment (lưu trong PostgreSQL, bảng `email_gold_labels`, `gold_shipments`), nút "Đúng hết", ô "Giữ riêng" (hold-out); `falcon parties eval [CODE] [--split all|dev|holdout]` in độ phủ, độ đúng, ma trận nhầm, email sai.
 - Làm sạch email cho input trích xuất (`agent/extraction/`).
 
 **Đang làm và việc kế tiếp** (số bước theo bảng "Mục tiêu dự án")
 
-- Bước 2, `classification_code_eval`: nhãn chuẩn trên web + `falcon parties eval` (`backend/shipments/classification_eval_spec.md`, Approved). Đo 2026-12-21: code gán `unknown` cho 83,7% email vì bảng tra mới có 8 domain/1 địa chỉ; 50 domain lạ phổ biến nhất phủ 82% lần xuất hiện.
+- Bước 2, việc tiếp: user duyệt 5–10 shipment, chạy `falcon parties eval` lấy số đầu tiên. Đo trước khi có nhãn (2026-12-21): code gán `unknown` cho 83,7% email vì bảng tra mới có 8 domain/1 địa chỉ; 50 domain lạ phổ biến nhất phủ 82% lần xuất hiện, nên bổ sung bảng tra là việc lợi nhất.
 - Bước 3: chưa có spec.
 - Bước 4–5: spec `agent/classification/classification_spec_v2.md`; có bản nháp code trên máy (chưa merge, chưa qua test-first/review, chưa gọi model thật). Branch `classification_llm_input`, `classification_llm_v3` sẽ gộp lại khi làm.
 - Bước 6: chưa có spec. Rubric chứa dấu hiệu chung, không ghi tên khách; lưu ngoài git (`DATA_DIR`).
@@ -90,12 +91,12 @@ Mỗi đầu việc một package. Chi tiết và chiều phụ thuộc: `src/fa
 
 ```
 src/falcon/
-  cli.py              # falcon db | mail | sync | threads | digests | web
+  cli.py              # falcon db | mail | sync | threads | digests | parties eval | web
   backend/
     config.py         # đọc .env, config/sync.toml
     storage/          # PostgreSQL, migration, file đính kèm
     ingestion/        # IMAP -> DB, mọi mail kể cả chưa có mã; header thread + backfill
-    shipments/        # truy vấn đọc; parties.py (bảng tra nhóm), threads.py (ghép chuỗi reply)
+    shipments/        # truy vấn đọc; parties.py (bảng tra nhóm), threads.py (ghép chuỗi reply), gold.py + evaluation.py (nhãn chuẩn, đo)
   frontend/           # web UI xem mail, tab theo nhóm (mỗi email một nhóm, xếp theo ngày)
   agent/
     extraction/       # làm sạch email, chữ ký, digest (threading_spec.md)
