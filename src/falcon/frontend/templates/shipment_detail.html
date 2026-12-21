@@ -14,6 +14,13 @@
   {% else %}—{% endfor %}
 </dd>
 {% endmacro %}
+{% macro gold_mark(e) %}
+{%- set label = gold.get(e.id) %}
+{%- set chan = channels.channel_by_email.get(e.id, "unknown") %}
+<span class="gold-mark" data-email-id="{{ e.id }}" data-code-group="{{ chan }}"
+  {%- if label and label != chan %} title="Nhãn: {{ label }} · code: {{ chan }}"{% endif %}>
+  {%- if label %}✓{% if label != chan %} ⚠{% endif %}{% endif %}</span>
+{%- endmacro %}
 {% macro mail_row(e, extra="") %}
 {% set files = file_attachments(e.body_html, e.attachments) %}
 {% set chan = channels.channel_by_email.get(e.id, "unknown") %}
@@ -21,7 +28,7 @@
    data-email-id="{{ e.id }}" data-read="{{ 1 if e.is_read else 0 }}">
   <span class="row-top">
     <span class="row-from">{{ e.from_name | display_name(e.from_addr) }}</span>
-    <span class="row-time"><span class="chan chan-{{ chan }}">{{ chan }}</span>
+    <span class="row-time">{{ gold_mark(e) }} <span class="chan chan-{{ chan }}">{{ chan }}</span>
       {% if files %}📎 {% endif %}{{ e.sent_at | row_time(today) }}</span>
   </span>
   <span class="row-subject">{{ e.subject }}</span>
@@ -37,6 +44,16 @@
   <form id="mark-all" method="post" action="/shipments/{{ shipment.code | urlencode }}/read"
         {%- if not unread_total %} hidden{% endif %}>
     <button type="submit" title="Đánh dấu tất cả đã đọc (Ctrl+K, rồi chọn lệnh)">Mark all as read</button>
+  </form>
+  <span class="muted" id="gold-progress" data-total="{{ email_total }}">Đã duyệt {{ gold | length }}/{{ email_total }}</span>
+  <form id="gold-accept" method="post" action="/shipments/{{ shipment.code | urlencode }}/gold/accept"
+        data-count="{{ accept_count }}">
+    <button type="submit" title="Lấy nhóm code đã gán làm nhãn cho mọi email chưa duyệt (bỏ qua unknown/conflict)">Đúng hết</button>
+  </form>
+  <form id="gold-holdout" method="post" action="/shipments/{{ shipment.code | urlencode }}/gold/holdout">
+    <input type="hidden" name="holdout" value="{{ 0 if holdout else 1 }}">
+    <label title="Giữ riêng shipment này để đo model chưa từng thấy"><input type="checkbox"
+      {%- if holdout %} checked{% endif %}> Giữ riêng</label>
   </form>
   <button type="button" id="mail-dark-toggle" aria-pressed="false"
           title="Đảo màu thân mail sang nền tối (ảnh cũng bị đảo màu)">Nền tối thân mail</button>
@@ -84,6 +101,13 @@
         <dl>
           {{ recipients("From", contacts([e.from_addr], [e.from_name]) if e.from_addr else []) }}
           <dt>Time:</dt><dd>{{ e.sent_at | full_datetime }}</dd>
+          <dt>Nhóm đúng:</dt>
+          <dd><select class="gold-select" data-email-id="{{ e.id }}" aria-label="Nhóm đúng của email">
+            <option value="">(chưa duyệt)</option>
+            {% for party in gold_parties %}
+            <option value="{{ party }}"{% if gold.get(e.id) == party %} selected{% endif %}>{{ party }}</option>
+            {% endfor %}
+          </select></dd>
           <div class="detail">
             {{ recipients("To", contacts(e.to_addrs, e.to_names)) }}
             {% if e.cc_addrs %}{{ recipients("Cc", contacts(e.cc_addrs, e.cc_names)) }}{% endif %}
@@ -121,6 +145,35 @@
   </section>
 </div>
 <script>
+  // Nhãn chuẩn (classification_eval_spec.md mục 4). Dấu đã duyệt/lệch viết dạng \u để chúng chỉ
+  // xuất hiện trong HTML khi có nhãn thật.
+  const CHECK = "\u2713", WARN = "\u26a0";
+  for (const select of document.querySelectorAll(".gold-select")) {
+    select.addEventListener("change", async () => {
+      const id = select.dataset.emailId;
+      const res = await fetch(`/emails/${id}/gold`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({ party: select.value }),
+      }).catch(() => null);
+      if (!res || !res.ok) { alert("Không lưu được nhãn. Tải lại trang rồi thử lại."); return; }
+      for (const mark of document.querySelectorAll(`.gold-mark[data-email-id="${id}"]`)) {
+        const differs = select.value && select.value !== mark.dataset.codeGroup;
+        mark.textContent = select.value ? CHECK + (differs ? " " + WARN : "") : "";
+        if (differs) mark.title = `Nhãn: ${select.value} · code: ${mark.dataset.codeGroup}`;
+        else mark.removeAttribute("title");
+      }
+      const progress = document.getElementById("gold-progress");
+      const done = new Set([...document.querySelectorAll(".gold-select")].filter((s) => s.value).map((s) => s.dataset.emailId)).size;
+      progress.textContent = `Đã duyệt ${done}/${progress.dataset.total}`;
+    });
+  }
+  document.getElementById("gold-accept").addEventListener("submit", (event) => {
+    const count = event.currentTarget.dataset.count;
+    if (!confirm(`Gán nhãn bằng nhóm code cho ${count} email chưa duyệt?`)) event.preventDefault();
+  });
+  const holdoutForm = document.getElementById("gold-holdout");
+  holdoutForm.querySelector("input[type=checkbox]").addEventListener("change", () => holdoutForm.submit());
   // Mỗi email có một hàng ở danh sách theo ngày (`#by-day`, hàng chính) và có thể thêm một hàng
   // ở danh sách của tab nhóm (`.trow`); trạng thái chọn/đã đọc áp dụng cho cả hai.
   const allRows = [...document.querySelectorAll("a.row")];

@@ -1,4 +1,4 @@
-"""CLI Typer: `falcon db migrate | mail ... | sync | threads CODE | digests | web`."""
+"""CLI Typer: `falcon db migrate | mail ... | sync | threads CODE | digests | parties | web`."""
 
 import imaplib
 import json
@@ -8,8 +8,10 @@ import time
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
+from datetime import UTC, datetime
+from enum import StrEnum
 from pathlib import Path
-from typing import cast
+from typing import Annotated, cast
 
 import psycopg
 import typer
@@ -33,7 +35,9 @@ from falcon.backend.ingestion.imap_client import ImapClient
 from falcon.backend.ingestion.parser import parse_email
 from falcon.backend.ingestion.repository import IngestionRepository
 from falcon.backend.ingestion.sync import FolderSyncResult, run_sync
-from falcon.backend.shipments.parties import load_party_directory
+from falcon.backend.shipments.evaluation import EvalRow, evaluate, format_report, prediction_key
+from falcon.backend.shipments.gold import GoldRepository, GoldShipment
+from falcon.backend.shipments.parties import group_email, load_party_directory
 from falcon.backend.shipments.threads import format_thread_report, group_threads
 from falcon.backend.storage.migrate import apply_migrations, pending_migrations
 from falcon.frontend.app import create_app
@@ -47,6 +51,11 @@ app.add_typer(db_app, name="db")
 digests_app = typer.Typer(help="Lệnh file tóm tắt email.", no_args_is_help=True)
 app.add_typer(mail_app, name="mail")
 app.add_typer(digests_app, name="digests")
+parties_app = typer.Typer(
+    help="Nhóm của các bên: đo phân nhóm với nhãn chuẩn.", no_args_is_help=True
+)
+app.add_typer(parties_app, name="parties")
+_EPOCH = datetime.min.replace(tzinfo=UTC)
 
 
 @app.callback()
@@ -281,6 +290,84 @@ def _read_records(path: Path) -> list[dict[str, object]]:
     except json.JSONDecodeError, KeyError, TypeError:
         return []
     return cast("list[dict[str, object]]", records)
+
+
+class EvalSplit(StrEnum):
+    """Tập shipment đưa vào đo."""
+
+    ALL = "all"
+    DEV = "dev"
+    HOLDOUT = "holdout"
+
+
+@parties_app.command("eval")
+def parties_eval(
+    code: str | None = typer.Argument(None, help="Mã shipment; bỏ trống để đo cả bộ nhãn."),
+    split: Annotated[
+        EvalSplit, typer.Option("--split", help="all | dev | holdout; bỏ qua khi có CODE.")
+    ] = EvalSplit.ALL,
+) -> None:
+    """So nhóm code gán (bảng tra hiện tại) với nhãn chuẩn; không in subject hay thân thư."""
+    with _friendly_errors():
+        with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+            gold, shipments = GoldRepository(conn), ShipmentRepository(conn)
+            listed = gold.list_gold_shipments()
+            if code:
+                code = code.upper()
+                if shipments.get_shipment_detail(code) is None:
+                    _fail(f"Không có shipment {code}.")
+                known = {s.code: s for s in listed}
+                selected = [
+                    known.get(code) or GoldShipment(code=code, holdout=False, labeled=0, total=0)
+                ]
+            else:
+                selected = [
+                    s
+                    for s in listed
+                    if split is EvalSplit.ALL or s.holdout == (split is EvalSplit.HOLDOUT)
+                ]
+            rows = _eval_rows(gold, shipments, [s.code for s in selected])
+        if not rows:
+            typer.echo("Chưa có email nào có nhãn.")
+            raise typer.Exit(1)
+        counted = {row.code for row in rows}
+        holdout = sum(1 for s in selected if s.holdout and s.code in counted)
+        header = (
+            f"Bộ nhãn: {len(counted)} shipment (dev {len(counted) - holdout}, giữ riêng {holdout}),"
+            f" {len(rows)} email có nhãn"
+        )
+        typer.echo(format_report(evaluate(rows), header))
+
+
+def _eval_rows(
+    gold: GoldRepository, shipments: ShipmentRepository, codes: list[str]
+) -> list[EvalRow]:
+    """Mỗi email có nhãn một dòng; email chung nhiều shipment chỉ tính ở shipment mã nhỏ nhất."""
+    directory = load_party_directory()
+    rows: list[EvalRow] = []
+    seen: set[int] = set()
+    for code in sorted(codes):
+        detail = shipments.get_shipment_detail(code)
+        labels = gold.get_labels(code)
+        if detail is None or not labels:
+            continue
+        ordered = sorted(detail.emails, key=lambda e: (e.sent_at or _EPOCH, e.id))
+        for number, email in enumerate(ordered, start=1):
+            if email.id not in labels or email.id in seen:
+                continue
+            seen.add(email.id)
+            rows.append(
+                EvalRow(
+                    code=detail.code,
+                    number=number,
+                    email_id=email.id,
+                    predicted=prediction_key(group_email(email, directory)),
+                    gold=labels[email.id],
+                )
+            )
+    return rows
 
 
 @app.command("web")

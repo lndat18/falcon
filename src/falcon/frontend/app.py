@@ -4,7 +4,7 @@ import re
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Annotated, Any
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi import Path as PathParam
@@ -16,10 +16,11 @@ from psycopg.rows import DictRow
 from psycopg_pool import ConnectionPool
 
 from falcon.backend import ShipmentRepository
-from falcon.backend.shipments import load_party_directory
+from falcon.backend.shipments import Channel, load_party_directory
+from falcon.backend.shipments.gold import GoldRepository
 from falcon.backend.shipments.models import INLINE_IMAGE_TYPES, ShipmentSummary, StoredAttachment
 from falcon.backend.storage.attachments import attachment_path
-from falcon.frontend.channel_view import build_channel_view
+from falcon.frontend.channel_view import CONFLICT, UNKNOWN, build_channel_view
 from falcon.frontend.formatting import (
     contacts,
     describe_sync,
@@ -120,6 +121,36 @@ def list_kpis(shipments: list[ShipmentSummary], today: date) -> dict[str, int]:
     }
 
 
+_GOLD_PARTIES = (
+    Channel.SHIPPER,
+    Channel.AGENCY,
+    Channel.AIRLINE,
+    Channel.WAREHOUSE,
+    Channel.TRUCKER,
+    Channel.INTERNAL,
+)
+_GOLD_VALUES = frozenset(c.value for c in _GOLD_PARTIES)
+
+
+def _accept_groups(channel_by_email: dict[int, str], labels: dict[int, str]) -> dict[int, str]:
+    """Email mà "Đúng hết" sẽ gán nhãn: code đã gán một nhóm và chưa có nhãn."""
+    return {
+        email_id: key
+        for email_id, key in channel_by_email.items()
+        if key not in (UNKNOWN, CONFLICT) and email_id not in labels
+    }
+
+
+async def _form_value(request: Request, name: str) -> str | None:
+    """Đọc một trường form urlencoded; `None` khi không có.
+
+    Đọc tay thay vì `Form(...)` để không phụ thuộc `python-multipart` (spec mục 8: không thêm
+    thư viện).
+    """
+    values = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
+    return values[name][0] if name in values else None
+
+
 def create_app(
     pool: ConnectionPool[Connection[DictRow]], data_dir: Path, sync_interval_seconds: int = 300
 ) -> FastAPI:
@@ -203,12 +234,61 @@ def create_app(
             detail = repo.get_shipment_detail(code)
             if detail is None:
                 raise HTTPException(status_code=404, detail="Shipment not found")
+            channels = build_channel_view(detail.emails, load_party_directory())
+            gold = GoldRepository(conn)
+            labels = {email_id: party.value for email_id, party in gold.get_labels(code).items()}
             context = {
                 "shipment": detail,
                 "today": date.today(),
-                "channels": build_channel_view(detail.emails, load_party_directory()),
+                "channels": channels,
+                "gold": labels,
+                "gold_parties": [c.value for c in _GOLD_PARTIES],
+                "holdout": gold.is_holdout(code),
+                "accept_count": len(_accept_groups(channels.channel_by_email, labels)),
             }
             return render(request, repo, "shipment_detail.html", context)
+
+    @app.post("/emails/{email_id}/gold", status_code=204)
+    async def set_gold_label(request: Request, email_id: AttachmentId) -> Response:
+        value = await _form_value(request, "party")
+        if value is None or (value and value not in _GOLD_VALUES):
+            raise HTTPException(status_code=422, detail="Nhóm không hợp lệ")
+        with pool.connection() as conn:
+            try:
+                GoldRepository(conn).set_label(email_id, Channel(value) if value else None)
+            except LookupError:
+                raise HTTPException(status_code=404, detail="Email not found") from None
+        return Response(status_code=204)
+
+    @app.post("/shipments/{code}/gold/accept")
+    def accept_gold_labels(code: str) -> RedirectResponse:
+        with pool.connection() as conn:
+            detail = ShipmentRepository(conn).get_shipment_detail(code)
+            if detail is None:
+                raise HTTPException(status_code=404, detail="Shipment not found")
+            gold = GoldRepository(conn)
+            channels = build_channel_view(detail.emails, load_party_directory())
+            labels = {email_id: party.value for email_id, party in gold.get_labels(code).items()}
+            groups = _accept_groups(channels.channel_by_email, labels)
+            try:
+                gold.accept_groups(
+                    code, {email_id: Channel(key) for email_id, key in groups.items()}
+                )
+            except LookupError:
+                raise HTTPException(status_code=404, detail="Shipment not found") from None
+        return RedirectResponse(f"/shipments/{quote(detail.code)}", status_code=303)
+
+    @app.post("/shipments/{code}/gold/holdout")
+    async def set_gold_holdout(request: Request, code: str) -> RedirectResponse:
+        value = await _form_value(request, "holdout")
+        if value not in ("1", "0"):
+            raise HTTPException(status_code=422, detail="holdout phải là 1 hoặc 0")
+        with pool.connection() as conn:
+            try:
+                GoldRepository(conn).set_holdout(code, value == "1")
+            except LookupError:
+                raise HTTPException(status_code=404, detail="Shipment not found") from None
+        return RedirectResponse(f"/shipments/{quote(code.upper())}", status_code=303)
 
     @app.get("/unassigned", response_class=HTMLResponse)
     def list_unassigned(request: Request, q: str = Query(default="", max_length=64)) -> Response:
