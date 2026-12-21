@@ -101,9 +101,23 @@ def data_dir(tmp_path: Path) -> Path:
     return tmp_path
 
 
+class FakeGoldEmpty:
+    """GoldRepository rỗng: không nhãn, không hold-out (mục 4 chỉ cần cho trang chi tiết)."""
+
+    def __init__(self, conn: object) -> None:
+        pass
+
+    def get_labels(self, code: str) -> dict[int, Any]:
+        return {}
+
+    def is_holdout(self, code: str) -> bool:
+        return False
+
+
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> TestClient:
     monkeypatch.setattr("falcon.frontend.app.ShipmentRepository", FakeRepo)
+    monkeypatch.setattr("falcon.frontend.app.GoldRepository", FakeGoldEmpty)
     FakeRepo.attachments = {}
     FakeRepo.last_query = None
     FakeRepo.sync_status = None
