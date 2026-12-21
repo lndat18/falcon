@@ -58,6 +58,9 @@ Chạy trong phiên chính. Dùng chung cho mọi project; lệnh, đường d�
 ### 2b. Kiểm tra cơ học
 `set-phase idle`, rồi `git diff <tests_sha> HEAD --stat -- <thư mục test>` phải rỗng. Có thay đổi: dừng, báo user (test bị sửa trong lúc implement; hook chỉ phủ Edit/Write, Bash có thể lọt). Đây là chốt chặn không dựa vào việc agent tự giác.
 
+### 2c. Cập nhật tiến độ
+Nếu `project.md` có mục "Cập nhật tiến độ": sửa đúng nơi nó chỉ, theo đúng cách nó tả, rồi commit trên branch trước khi push. Làm ở mọi loại module, để thay đổi này đi cùng PR và chỉ có hiệu lực khi user merge. Sau vòng sửa mà phạm vi feature đổi thì cập nhật lại.
+
 ### 3. CI
 - Nếu `project.md` giao orchestrator: push branch, mở PR nếu chưa có (không force-push, không đẩy nhánh chính), rồi chờ job quyết định (vd. `gh pr checks <PR> --watch`). Người push là user: dừng, báo user push rồi gọi lại.
 - Job đỏ: post comment `[ci-feedback] CHECKS_FAIL` kèm phần log liên quan (không dán toàn bộ), `fix_rounds` +1, áp dụng bậc thang thử lại, rồi quay lại bước 2.
@@ -75,7 +78,7 @@ Gọi `reviewer` với spec, branch, PR, SHA đã qua CI. Không đưa báo cáo
 
 ## Module xác suất / LLM
 
-Bỏ bước 1 và 2b. Sau implement, chạy skill `eval-pipeline`: không regression trên gold set là điều kiện vào bước 3. Eval đỏ: chuyển số liệu cho implement (tính vào `fix_rounds`, cùng bậc thang thử lại). Số liệu eval phải có trong mô tả PR cho reviewer.
+Bỏ bước 1 và 2b (vẫn làm 2c). Sau implement, chạy skill `eval-pipeline`: không regression trên gold set là điều kiện vào bước 3. Eval đỏ: chuyển số liệu cho implement (tính vào `fix_rounds`, cùng bậc thang thử lại). Số liệu eval phải có trong mô tả PR cho reviewer.
 
 ## Trường hợp đặc biệt
 
