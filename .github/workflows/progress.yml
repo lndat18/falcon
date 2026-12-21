@@ -1,0 +1,28 @@
+# Chặn PR sửa mã nguồn mà chưa cập nhật tiến độ trong CLAUDE.md (xem .claude/project.md).
+# Bỏ qua có chủ đích: gắn nhãn `no-progress` cho PR.
+name: progress
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+
+permissions:
+  contents: read
+
+jobs:
+  progress:
+    runs-on: ubuntu-latest
+    if: ${{ !contains(github.event.pull_request.labels.*.name, 'no-progress') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: PR sửa src/ thì phải cập nhật CLAUDE.md
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          changed=$(git diff --name-only "origin/$BASE_REF...HEAD")
+          if grep -q '^src/' <<<"$changed" && ! grep -qx 'CLAUDE.md' <<<"$changed"; then
+            echo "::error::Cập nhật mục 'Trạng thái hiện tại' trong CLAUDE.md, hoặc gắn nhãn no-progress."
+            exit 1
+          fi

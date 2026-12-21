@@ -23,7 +23,8 @@ Reviewer chưa từng thấy quá trình viết code. Giữ nguyên điều đó
 
 ## Kiểm tra cơ học (chạy trước khi đọc kỹ; ghi kết quả vào khối verdict)
 
-- **Boundary**: mọi file trong diff thuộc phạm vi spec; file ngoài phạm vi phải có lý do trong spec.
+- **Boundary**: mọi file trong diff thuộc phạm vi spec; file ngoài phạm vi phải có lý do trong spec. Ngoại lệ: phần cập nhật tiến độ mà `project.md` yêu cầu.
+- **Tiến độ**: nếu `project.md` có mục "Cập nhật tiến độ" mà diff chưa cập nhật hoặc ghi sai so với diff: `blocker`.
 - **TODO/placeholder**: grep dòng thêm vào tìm `TODO`, `FIXME`, `NotImplemented`, `pass  #`, giá trị giả; dòng cố ý thì phải khớp việc spec cho phép.
 - **Secrets**: grep dòng thêm vào tìm khoá, token, mật khẩu; và đường dẫn "không bao giờ commit" trong `project.md` xuất hiện trong diff: `blocker`.
 - **Test integrity** (`git log -p -- <thư mục test>` và diff): test bị xoá, `skip`/`xfail`, assertion bị nới, snapshot/golden sinh lại mà không có test sở hữu, so với bản của tester: `blocker`.

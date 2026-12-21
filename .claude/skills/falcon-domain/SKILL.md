@@ -12,16 +12,16 @@ Nguồn sự thật đầy đủ là `CLAUDE.md` ở root; file này là bản r
 (0) làm sạch từng email → (1) gán 1 trong 6 nhóm → (2) gọt dữ liệu theo nhóm → (3) trích xuất, mỗi giá trị kèm số email nguồn (#7)
 ```
 
-Trọng tâm hiện tại: bước 0-1 phải đúng trước. Lấy giá và book chưa làm.
+Trọng tâm hiện tại: bước 0-1 phải đúng trước. Lấy giá và book chưa làm. Phần nào đã có, việc kế tiếp và cách đặt tên branch: mục "Trạng thái hiện tại" và "Đặt tên branch" trong `CLAUDE.md`.
 
 ## 6 nhóm party (mỗi email đúng một nhóm)
 
 `shipper`, `agency`, `airline`, `warehouse`, `trucker`, `internal`.
 
-- Nhóm = loại bên ngoài có trong From/To/Cc; Baylink có mặt là bình thường, không tính.
+- Baylink có mặt là bình thường, không tính. Nhóm tính bằng điểm cho người bên ngoài: được gọi tên trong lời chào +3, người gửi +2, To +1, Cc +0,5; điểm cao nhất thắng.
 - Forward: theo người trong header, không theo nội dung được forward.
 - Không có bên ngoài → `internal`.
-- Từ 2 loại bên ngoài trở lên: coi là `parties.toml` sai, gắn cờ cần xem, KHÔNG tự chọn.
+- Hòa điểm → `conflict` để người xem. Người gửi/To lạ mà chưa có nhóm đã biết → `unknown`, không đoán theo Cc.
 - Địa chỉ lạ: agent đoán kèm bằng chứng rồi hỏi user; chỉ ghi vào `config/parties.toml` sau khi user xác nhận (giữ comment, dùng `tomlkit`). Domain công cộng (gmail...) chỉ thêm theo địa chỉ.
 
 ## Ranh giới package
@@ -50,5 +50,5 @@ Spec ghi rõ module thuộc loại nào ở mục 1.
 ## Môi trường
 
 - Python theo `.python-version`, quản lý bằng `uv`; chạy bằng Docker Compose (`./run.sh`).
-- CI (`.github/workflows/ci.yml`, job `checks`): `ruff format --check`, `ruff check`, `mypy src tests scripts`, `pytest -ra` (có Postgres service).
-- Gate local của developer cần khớp CI: mypy chạy trên `src tests scripts`.
+- CI (`.github/workflows/ci.yml`, job `checks`): `ruff format --check`, `ruff check`, `mypy src tests`, `pytest -ra` (có Postgres service).
+- Gate local của developer cần khớp CI: mypy chạy trên `src tests`.

@@ -35,6 +35,11 @@ Hook `Stop` chạy các lệnh này khi pha là `implement` và có thay đổi 
 
 - `<lệnh>`
 
+## Cập nhật tiến độ
+
+- Nơi ghi: <mục tiến độ trong tài liệu gốc>
+- Khi nào và cách ghi: <...>   <!-- tuỳ chọn; thiếu thì bỏ qua bước cập nhật tiến độ -->
+
 ## CI
 
 - Nền tảng: <github | khác>
