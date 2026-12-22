@@ -172,7 +172,9 @@ class EmailClassification(BaseModel):
     group: Group | None  # None = không chắc, chuyển người duyệt
     confidence: Confidence | None
     evidence: str | None
-    evidence_found: bool  # `evidence` có trong prompt đã gửi (gộp khoảng trắng, không phân biệt hoa thường)
+    evidence_found: (
+        bool  # `evidence` có trong prompt đã gửi (gộp khoảng trắng, không phân biệt hoa thường)
+    )
     lookback_email_ids: list[int]  # các email đã lùi để đọc, theo thứ tự lùi
     final_status: Literal["classified", "uncertain"]
     model: str
