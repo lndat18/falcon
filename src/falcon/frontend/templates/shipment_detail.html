@@ -65,6 +65,7 @@
     <button type="button" class="channel-btn" data-channel="{{ tab.key }}"
             {%- if not tab.email_count %} disabled{% endif %}>
       {{ tab.label }} <span class="muted">({{ tab.email_count }})</span>
+      {%- if gold %} <span class="muted" title="Số email bạn đã duyệt là nhóm này (số trong ngoặc là nhóm code gán)">· bạn {{ gold.values() | select("equalto", tab.key) | list | length }}</span>{% endif %}
     </button>
     {% endfor %}
   </span>
