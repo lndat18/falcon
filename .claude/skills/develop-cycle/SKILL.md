@@ -63,7 +63,7 @@ Nếu `project.md` có mục "Cập nhật tiến độ": sửa đúng nơi nó 
 
 ### 3. CI
 - Nếu `project.md` giao orchestrator: push branch, mở PR nếu chưa có (không force-push, không đẩy nhánh chính), rồi chờ job quyết định (vd. `gh pr checks <PR> --watch`). Người push là user: dừng, báo user push rồi gọi lại.
-- Job đỏ: post comment `[ci-feedback] CHECKS_FAIL` kèm phần log liên quan (không dán toàn bộ), `fix_rounds` +1, áp dụng bậc thang thử lại, rồi quay lại bước 2.
+- Job đỏ: post comment `[ci-feedback] CHECKS_FAIL` kèm phần log liên quan (không dán toàn bộ), `fix_rounds` +1, áp dụng bậc thang thử lại, rồi quay lại bước 2. Job đỏ nào cũng phải được kiểm tra, tìm nguyên nhân gốc và báo user (job, nguyên nhân, cách sửa), kể cả job phụ như `progress` hay `docker`.
 - Job không khởi chạy hoặc treo: dừng, báo.
 
 ### 4. Review
