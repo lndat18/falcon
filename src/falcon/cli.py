@@ -1,5 +1,6 @@
 """CLI Typer: `falcon db migrate | mail ... | sync | threads CODE | digests | parties | web`."""
 
+import asyncio
 import imaplib
 import json
 import logging
@@ -11,7 +12,7 @@ from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, cast
+from typing import Annotated, NamedTuple, cast
 
 import psycopg
 import typer
@@ -20,6 +21,14 @@ from psycopg import Connection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
+from falcon.agent.classification.email_classifier import (
+    PROMPT_VERSION,
+    classify_email,
+    classify_with_claude,
+)
+from falcon.agent.classification.email_input import EmailBlock, build_email_blocks, render_prompt
+from falcon.agent.classification.llm_eval import EvalItem, format_llm_report
+from falcon.agent.classification.lookback import MAX_LOOKBACK, lookback_chain
 from falcon.agent.extraction.digest_store import digest_path, relabel_digests
 from falcon.agent.extraction.thread_builder import build_extraction_input
 from falcon.backend import (
@@ -37,7 +46,8 @@ from falcon.backend.ingestion.repository import IngestionRepository
 from falcon.backend.ingestion.sync import FolderSyncResult, run_sync
 from falcon.backend.shipments.evaluation import EvalRow, evaluate, format_report, prediction_key
 from falcon.backend.shipments.gold import GoldRepository, GoldShipment
-from falcon.backend.shipments.parties import group_email, load_party_directory
+from falcon.backend.shipments.models import EmailView
+from falcon.backend.shipments.parties import Channel, group_email, load_party_directory
 from falcon.backend.shipments.threads import format_thread_report, group_threads
 from falcon.backend.storage.migrate import apply_migrations, pending_migrations
 from falcon.frontend.app import create_app
@@ -56,6 +66,7 @@ parties_app = typer.Typer(
 )
 app.add_typer(parties_app, name="parties")
 _EPOCH = datetime.min.replace(tzinfo=UTC)
+_LLM_PARALLEL = 4
 
 
 @app.callback()
@@ -313,21 +324,7 @@ def parties_eval(
             if pending_migrations(conn):
                 _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
             gold, shipments = GoldRepository(conn), ShipmentRepository(conn)
-            listed = gold.list_gold_shipments()
-            if code:
-                code = code.upper()
-                if shipments.get_shipment_detail(code) is None:
-                    _fail(f"Không có shipment {code}.")
-                known = {s.code: s for s in listed}
-                selected = [
-                    known.get(code) or GoldShipment(code=code, holdout=False, labeled=0, total=0)
-                ]
-            else:
-                selected = [
-                    s
-                    for s in listed
-                    if split is EvalSplit.ALL or s.holdout == (split is EvalSplit.HOLDOUT)
-                ]
+            selected = _select_gold_shipments(gold, shipments, code, split)
             rows = _eval_rows(gold, shipments, [s.code for s in selected])
         if not rows:
             typer.echo("Chưa có email nào có nhãn.")
@@ -339,6 +336,22 @@ def parties_eval(
             f" {len(rows)} email có nhãn"
         )
         typer.echo(format_report(evaluate(rows), header))
+
+
+def _select_gold_shipments(
+    gold: GoldRepository, shipments: ShipmentRepository, code: str | None, split: EvalSplit
+) -> list[GoldShipment]:
+    """Shipment đưa vào đo: một mã, hoặc cả bộ nhãn theo `split`."""
+    listed = gold.list_gold_shipments()
+    if code:
+        code = code.upper()
+        if shipments.get_shipment_detail(code) is None:
+            _fail(f"Không có shipment {code}.")
+        known = {s.code: s for s in listed}
+        return [known.get(code) or GoldShipment(code=code, holdout=False, labeled=0, total=0)]
+    return [
+        s for s in listed if split is EvalSplit.ALL or s.holdout == (split is EvalSplit.HOLDOUT)
+    ]
 
 
 def _eval_rows(
@@ -368,6 +381,172 @@ def _eval_rows(
                 )
             )
     return rows
+
+
+@parties_app.command("input")
+def parties_input(
+    code: str = typer.Argument(..., help="Mã shipment."),
+    email: Annotated[
+        int | None,
+        typer.Option("--email", min=1, help="Số thứ tự #N của email; mặc định mọi email."),
+    ] = None,
+    lookback: Annotated[
+        int, typer.Option("--lookback", min=0, max=MAX_LOOKBACK, help="Số email lùi kèm theo.")
+    ] = 0,
+) -> None:
+    """In input LLM sẽ nhận cho từng email (không gọi model, không cần khóa Claude).
+
+    Mặc định in các email code gán `unknown` hoặc `conflict`. Lệnh in thân thư ra terminal: chỉ
+    chạy ở máy của bạn, đừng dán kết quả lên nơi công khai.
+    """
+    with _friendly_errors():
+        with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+            detail = ShipmentRepository(conn).get_shipment_detail(code.upper())
+        if detail is None:
+            _fail(f"Không có shipment {code.upper()}.")
+            return
+        directory = load_party_directory()
+        ordered = sorted(detail.emails, key=lambda e: (e.sent_at or _EPOCH, e.id))
+        if email is not None and email > len(ordered):
+            _fail(f"Shipment {detail.code} chỉ có {len(ordered)} email, không có #{email}.")
+        blocks = build_email_blocks(detail.emails, directory)
+        if email is not None:
+            chosen = [ordered[email - 1]]
+        else:
+            chosen = [e for e in ordered if group_email(e, directory).group is None]
+        if not chosen:
+            typer.echo("Không có email unknown/conflict.")
+            return
+        for item in chosen:
+            previous = [blocks[e.id] for e in lookback_chain(item, detail.emails, lookback)]
+            typer.echo(render_prompt(blocks[item.id], previous))
+            typer.echo("=" * 70)
+
+
+@parties_app.command("llm-eval")
+def parties_llm_eval(
+    code: str | None = typer.Argument(None, help="Mã shipment; bỏ trống để đo cả bộ nhãn."),
+    split: Annotated[
+        EvalSplit, typer.Option("--split", help="all | dev | holdout; bỏ qua khi có CODE.")
+    ] = EvalSplit.ALL,
+    model: Annotated[str, typer.Option("--model", help="Model gọi qua Claude.")] = "opus",
+    limit: Annotated[
+        int, typer.Option("--limit", min=0, help="Số email tối đa; 0 = không giới hạn.")
+    ] = 50,
+) -> None:
+    """Chạy LLM phân loại trên email đã có nhãn, so với nhãn và với code.
+
+    Gửi nội dung email cho Claude (được phép theo CLAUDE.md) và tốn chi phí: mỗi email gọi model
+    tối đa 4 lần. Mặc định giới hạn 50 email. Báo cáo không in subject hay thân thư; kết quả từng
+    email ghi vào `<DATA_DIR>/llm_eval/`.
+    """
+    with _friendly_errors():
+        with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+            gold, shipments = GoldRepository(conn), ShipmentRepository(conn)
+            selected = _select_gold_shipments(gold, shipments, code, split)
+            jobs = _llm_eval_jobs(gold, shipments, [s.code for s in selected], limit)
+        if not jobs:
+            typer.echo("Chưa có email nào có nhãn.")
+            raise typer.Exit(1)
+        items = asyncio.run(_run_llm_eval(jobs, model))
+        header = (
+            f"LLM {model}, prompt {PROMPT_VERSION}: {len(items)} email có nhãn"
+            f" ({len({i.code for i in items})} shipment)"
+        )
+        typer.echo(format_llm_report(items, header))
+        out = _write_llm_eval(items, SyncConfig.from_env().data_dir, model)
+        typer.echo(f"\nKết quả từng email: {out}")
+
+
+class _LlmJob(NamedTuple):
+    """Một email cần chạy: ngữ cảnh của cả shipment để dựng input và lùi."""
+
+    code: str
+    number: int
+    email_id: int
+    gold: Channel
+    code_prediction: str
+    emails: list[EmailView]
+    blocks: dict[int, EmailBlock]
+
+
+def _llm_eval_jobs(
+    gold: GoldRepository, shipments: ShipmentRepository, codes: list[str], limit: int
+) -> list[_LlmJob]:
+    """Mỗi email có nhãn một việc; email chung nhiều shipment chỉ tính ở mã nhỏ nhất."""
+    directory = load_party_directory()
+    jobs: list[_LlmJob] = []
+    seen: set[int] = set()
+    for code in sorted(codes):
+        detail = shipments.get_shipment_detail(code)
+        labels = gold.get_labels(code)
+        if detail is None or not labels:
+            continue
+        blocks = build_email_blocks(detail.emails, directory)
+        ordered = sorted(detail.emails, key=lambda e: (e.sent_at or _EPOCH, e.id))
+        for number, item in enumerate(ordered, start=1):
+            if item.id not in labels or item.id in seen:
+                continue
+            if limit and len(jobs) >= limit:
+                return jobs
+            seen.add(item.id)
+            jobs.append(
+                _LlmJob(
+                    detail.code,
+                    number,
+                    item.id,
+                    labels[item.id],
+                    prediction_key(group_email(item, directory)),
+                    detail.emails,
+                    blocks,
+                )
+            )
+    return jobs
+
+
+async def _run_llm_eval(jobs: list[_LlmJob], model: str) -> list[EvalItem]:
+    directory = load_party_directory()
+    slots = asyncio.Semaphore(_LLM_PARALLEL)
+
+    async def run(job: _LlmJob) -> EvalItem:
+        async with slots:
+            result = await classify_email(
+                job.email_id,
+                job.emails,
+                directory,
+                model=model,
+                classify_fn=classify_with_claude,
+                blocks=job.blocks,
+            )
+        return EvalItem(
+            code=job.code,
+            number=job.number,
+            email_id=job.email_id,
+            gold=job.gold,
+            code_prediction=job.code_prediction,
+            result=result,
+        )
+
+    return list(await asyncio.gather(*(run(job) for job in jobs)))
+
+
+def _write_llm_eval(items: list[EvalItem], data_dir: Path, model: str) -> Path:
+    """Ghi kết quả từng email để so sánh trước/sau khi đổi prompt; file nằm ngoài git."""
+    folder = data_dir / "llm_eval"
+    folder.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    path = folder / f"{stamp}.json"
+    payload = {
+        "model": model,
+        "prompt_version": PROMPT_VERSION,
+        "items": [item.model_dump(mode="json") for item in items],
+    }
+    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return path
 
 
 @app.command("web")
