@@ -56,6 +56,11 @@ Hook `Stop` chạy các lệnh này khi pha là `implement` và có thay đổi 
 - Tên job quyết định: `checks`
 - Người push và mở PR: orchestrator
 - Merge: user tự làm
+- **Sau khi mở PR, hoặc push thêm vào PR đang mở** (cả khi không chạy `develop-cycle`): chạy `gh pr checks <PR> --watch`, không coi PR là xong khi chưa xanh đủ mọi job (`checks`, `docker`, `progress`).
+  - Job đỏ: đọc log (`gh run view <run> --log-failed`), tìm nguyên nhân gốc, sửa theo quyền sở hữu (mã nguồn: phiên chính; thư mục test: gọi `tester`), chạy lại 4 gate local, push, chờ xanh lại.
+  - Báo user ngắn gọn: job nào đỏ, nguyên nhân, đã sửa gì (commit nào), trạng thái hiện tại. Không im lặng sửa, không nói "sẵn sàng merge" khi còn job đỏ hay đang chờ.
+  - Vượt giới hạn vòng sửa ở mục "Giới hạn" thì gọi `debugger`, rồi dừng và báo user.
+  - Trước khi viết mô tả PR, kiểm tra luật CI áp dụng cho PR (vd. `progress.yml` đòi sửa `CLAUDE.md` khi PR sửa `src/`); không ghi "không cần" khi chưa kiểm tra.
 
 ## Loại module và cách kiểm chứng
 

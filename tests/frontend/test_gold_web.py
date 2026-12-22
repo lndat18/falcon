@@ -194,6 +194,17 @@ def test_detail_shows_controls_and_progress(client: TestClient) -> None:
     assert "/gold" in text
 
 
+def test_detail_tabs_show_reviewed_count_per_group(client: TestClient) -> None:
+    FakeGold.labels = {1: Channel.AGENCY, 2: Channel.AGENCY}
+    text = client.get(f"/shipments/{CODE}").text
+    assert "· bạn 2" in text
+    assert "· bạn 0" in text
+
+
+def test_detail_tabs_hide_reviewed_count_without_labels(client: TestClient) -> None:
+    assert "· bạn" not in client.get(f"/shipments/{CODE}").text
+
+
 def test_detail_no_labels_shows_zero(client: TestClient) -> None:
     text = client.get(f"/shipments/{CODE}").text
     assert "Đã duyệt 0/2" in text

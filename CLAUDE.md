@@ -64,7 +64,7 @@ Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature
 
 - Sync IMAP → PostgreSQL mọi mail; web xem theo shipment, trang Unassigned, đánh dấu đã đọc.
 - Gán nhóm từng email bằng code (`group_email` + `config/parties.toml`), hiện ở tab trên web. Đọc thân thư thô (6 dòng đầu, để tìm lời chào), không dùng LLM.
-- Nhãn chuẩn và đo (bước 2, `backend/shipments/classification_eval_spec.md`): user chọn nhóm đúng từng email trên trang shipment (lưu trong PostgreSQL, bảng `email_gold_labels`, `gold_shipments`), nút "Đúng hết", ô "Giữ riêng" (hold-out); `falcon parties eval [CODE] [--split all|dev|holdout]` in độ phủ, độ đúng, ma trận nhầm, email sai.
+- Nhãn chuẩn và đo (bước 2, `backend/shipments/classification_eval_spec.md`): user chọn nhóm đúng từng email trên trang shipment (lưu trong PostgreSQL, bảng `email_gold_labels`, `gold_shipments`), nút "Đúng hết", ô "Giữ riêng" (hold-out), chip nhóm kèm số email bạn đã duyệt ("· bạn N"); `falcon parties eval [CODE] [--split all|dev|holdout]` in độ phủ, độ đúng, ma trận nhầm, email sai.
 - Làm sạch email cho input trích xuất (`agent/extraction/`).
 
 **Đang làm và việc kế tiếp** (số bước theo bảng "Mục tiêu dự án")

@@ -17,8 +17,10 @@ x-app: &app
     TZ: ${TZ:-America/New_York}  # múi giờ hiển thị trên web, giống Windows của máy này
   volumes:
     - ${DATA_DIR_HOST:?Thêm DATA_DIR_HOST vào file .env}:/data
-    # Bảng vai trò shipper/agency/airline/internal (nằm ngoài repo, xem parties.example.toml).
-    - ./config/parties.toml:/app/config/parties.toml:ro
+    # Thư mục config (có parties.toml, nằm ngoài repo, xem parties.example.toml). Mount cả thư mục,
+    # không mount riêng file: trình soạn thảo ghi lại file bằng inode mới thì mount file đơn lẻ
+    # trỏ vào bản đã xóa (container không khởi động được, hoặc đọc bản cũ).
+    - ./config:/app/config:ro
   logging:
     driver: json-file
     options: {max-size: 10m, max-file: "3"}
