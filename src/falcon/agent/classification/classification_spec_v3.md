@@ -161,6 +161,7 @@ class EmailVerdict(BaseModel):
 
     status: Literal["classified", "need_context"]
     group: Group | None  # None khi need_context
+    suggested_group: Group | None = None  # nhóm model gợi ý khi uncertain; không phải nhãn
     confidence: Confidence | None
     evidence: str | None  # chép nguyên văn từ input; None khi need_context
     reason: str  # 1-2 câu; khi need_context nói rõ thiếu gì
@@ -254,8 +255,8 @@ Với mỗi email có nhãn gold (theo `--split`, giống `parties eval`), chạ
 - Độ đúng trên `classified`: đúng / số email đã `classified`, và độ đúng của **code** (`group_email`)
   trên cùng tập email để so sánh.
 - Độ đúng theo số lần lùi (0, 1, 2, 3).
-- Số email `evidence_found=False`.
-- Ma trận nhầm, và danh sách email sai (số thứ tự, subject, nhãn gold, nhóm LLM, nhóm code). Không in
+- Số email có `evidence` nhưng `evidence_found=False` (model bịa bằng chứng); email `need_context` không tính.
+- Ma trận nhầm, và danh sách email sai (số thứ tự để mở trên web, nhãn gold, nhóm LLM, nhóm code). Không in
   thân thư.
 
 `--limit` mặc định 50 (giới hạn spike theo `project.md`); bỏ giới hạn cần cờ `--limit 0` có chủ ý.

@@ -49,11 +49,12 @@ def format_llm_report(items: list[EvalItem], header: str) -> str:
     """
     classified = [i for i in items if i.result.final_status == "classified"]
     code_covered = [i for i in items if i.code_prediction in _GROUPS]
+    invented = sum(i.result.evidence is not None and not i.result.evidence_found for i in items)
     lines = [
         header,
         f"LLM gán được nhóm: {_ratio(len(classified), len(items))}"
         f"   (uncertain {len(items) - len(classified)},"
-        f" bằng chứng không có trong email {sum(not i.result.evidence_found for i in items)})",
+        f" bằng chứng không có trong email {invented})",
         "LLM đúng trên email đã gán: "
         f"{_ratio(sum(i.llm_correct for i in classified), len(classified))}",
         f"Code đúng trên email code đã gán: "

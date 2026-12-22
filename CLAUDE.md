@@ -71,7 +71,7 @@ Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature
 
 - Bước 2, việc tiếp: user duyệt 5–10 shipment, chạy `falcon parties eval` lấy số đầu tiên. Đo trước khi có nhãn (2026-12-21): code gán `unknown` cho 83,7% email vì bảng tra mới có 8 domain/1 địa chỉ; 50 domain lạ phổ biến nhất phủ 82% lần xuất hiện, nên bổ sung bảng tra là việc lợi nhất.
 - Bước 3: chưa có spec.
-- Bước 4–5: spec `agent/classification/classification_spec_v2.md`; có bản nháp code trên máy (chưa merge, chưa qua test-first/review, chưa gọi model thật). Branch `classification_llm_input`, `classification_llm_v3` sẽ gộp lại khi làm.
+- Bước 4–5: spec `agent/classification/classification_spec_v3.md` (LLM phân loại từng email, header + thân mới + chữ ký một dòng, đọc lùi tối đa 3 email). Đã có code: `falcon parties input CODE` (in input cho LLM) và `falcon parties llm-eval` (đo trên gold, kết quả ghi `DATA_DIR/llm_eval/`). Chưa có số đo từ model thật; việc kế tiếp là chạy `llm-eval` và đọc kết quả. Duyệt email `uncertain` trên web: chưa có spec.
 - Bước 6: chưa có spec. Rubric chứa dấu hiệu chung, không ghi tên khách; lưu ngoài git (`DATA_DIR`).
 
 Chưa làm: bước 7–9.
@@ -100,7 +100,7 @@ src/falcon/
   frontend/           # web UI xem mail, tab theo nhóm (mỗi email một nhóm, xếp theo ngày)
   agent/
     extraction/       # làm sạch email, chữ ký, digest (threading_spec.md)
-    classification/   # phân nhóm bằng LLM (classification_spec_v2.md)
+    classification/   # phân nhóm bằng LLM (classification_spec_v3.md)
     templates/        # mẫu pickup request
 ```
 
