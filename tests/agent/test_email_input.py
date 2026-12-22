@@ -5,12 +5,12 @@ Giả định đường import: `falcon.agent.classification.email_input` chứa
 """
 
 import pytest
+
 from falcon.agent.classification.email_input import (
     EmailBlock,
     build_email_blocks,
     render_prompt,
 )
-
 from falcon.agent.extraction.known_templates import PICKUP_REQUEST_MARKER
 from falcon.backend.shipments.models import EmailView
 

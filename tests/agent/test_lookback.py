@@ -4,7 +4,6 @@ Giả định đường import: `falcon.agent.classification.lookback` chứa `l
 """
 
 from falcon.agent.classification.lookback import MAX_LOOKBACK, lookback_chain
-
 from falcon.backend.shipments.models import EmailView
 
 from .classification_v3_data import at, mail

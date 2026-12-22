@@ -7,13 +7,13 @@ Giả định đường import: `falcon.agent.classification.email_classifier` c
 import asyncio
 
 import pytest
+
 from falcon.agent.classification.email_classifier import (
     EmailClassification,
     EmailVerdict,
     classify_email,
 )
 from falcon.agent.classification.email_input import build_email_blocks
-
 from falcon.backend.shipments.models import EmailView
 
 from .classification_v3_data import DIRECTORY, MARIA, at, mail
