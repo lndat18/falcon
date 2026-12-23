@@ -1,4 +1,4 @@
-"""CLI Typer: `falcon db migrate | mail ... | sync | threads CODE | digests | parties | web`."""
+"""CLI Typer: `falcon db | mail ... | sync | threads CODE | digests | parties | rubric | web`."""
 
 import asyncio
 import imaplib
@@ -9,10 +9,10 @@ import time
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import Annotated, NamedTuple, cast
+from typing import Annotated, NamedTuple, NoReturn, cast
 
 import psycopg
 import typer
@@ -21,14 +21,34 @@ from psycopg import Connection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
+from falcon.agent.classification.distill import (
+    DEFAULT_DISTILL_MODEL,
+    DevError,
+    DomainProposal,
+    build_dev_set,
+    dev_ref,
+    distill_rubric,
+    distill_with_claude,
+)
 from falcon.agent.classification.email_classifier import (
     PROMPT_VERSION,
+    ClassifyFn,
     classify_email,
     classify_with_claude,
+    make_claude_classify_fn,
 )
 from falcon.agent.classification.email_input import EmailBlock, build_email_blocks, render_prompt
-from falcon.agent.classification.llm_eval import EvalItem, format_llm_report
+from falcon.agent.classification.llm_eval import EvalItem, format_llm_report, format_rule_report
 from falcon.agent.classification.lookback import MAX_LOOKBACK, lookback_chain
+from falcon.agent.classification.rubric import (
+    Rubric,
+    RubricError,
+    forbidden_terms,
+    load_rubric,
+    next_version,
+    save_rubric,
+    validate_rubric,
+)
 from falcon.agent.extraction.digest_store import digest_path, relabel_digests
 from falcon.agent.extraction.thread_builder import build_extraction_input
 from falcon.backend import (
@@ -46,8 +66,20 @@ from falcon.backend.ingestion.repository import IngestionRepository
 from falcon.backend.ingestion.sync import FolderSyncResult, run_sync
 from falcon.backend.shipments.evaluation import EvalRow, evaluate, format_report, prediction_key
 from falcon.backend.shipments.gold import GoldRepository, GoldShipment
-from falcon.backend.shipments.models import EmailView
-from falcon.backend.shipments.parties import Channel, group_email, load_party_directory
+from falcon.backend.shipments.models import EmailView, ShipmentDetail
+from falcon.backend.shipments.parties import (
+    Channel,
+    PartyDirectory,
+    group_email,
+    load_party_directory,
+)
+from falcon.backend.shipments.parties_edit import (
+    AlreadyKnownError,
+    InvalidEntryError,
+    PartyEntry,
+    add_party_entry,
+    entry_for,
+)
 from falcon.backend.shipments.threads import format_thread_report, group_threads
 from falcon.backend.storage.migrate import apply_migrations, pending_migrations
 from falcon.frontend.app import create_app
@@ -65,6 +97,10 @@ parties_app = typer.Typer(
     help="Nhóm của các bên: đo phân nhóm với nhãn chuẩn.", no_args_is_help=True
 )
 app.add_typer(parties_app, name="parties")
+rubric_app = typer.Typer(
+    help="Rubric phân loại: Opus đúc kết từ nhãn dev, Haiku áp dụng.", no_args_is_help=True
+)
+app.add_typer(rubric_app, name="rubric")
 _EPOCH = datetime.min.replace(tzinfo=UTC)
 _LLM_PARALLEL = 4
 
@@ -92,7 +128,7 @@ def _friendly_errors() -> Iterator[None]:
         _fail(f"Lỗi cấu hình: {exc}")
 
 
-def _fail(message: str) -> None:
+def _fail(message: str) -> NoReturn:
     typer.echo(message, err=True)
     raise typer.Exit(1)
 
@@ -435,6 +471,12 @@ def parties_llm_eval(
     limit: Annotated[
         int, typer.Option("--limit", min=0, help="Số email tối đa; 0 = không giới hạn.")
     ] = 50,
+    rubric_version: Annotated[
+        str | None,
+        typer.Option(
+            "--rubric", help="Version rubric (vNNN) trong DATA_DIR/rubrics/classification."
+        ),
+    ] = None,
 ) -> None:
     """Chạy LLM phân loại trên email đã có nhãn, so với nhãn và với code.
 
@@ -443,6 +485,8 @@ def parties_llm_eval(
     email ghi vào `<DATA_DIR>/llm_eval/`.
     """
     with _friendly_errors():
+        data_dir = SyncConfig.from_env().data_dir
+        rubric = _load_rubric_or_fail(data_dir, rubric_version) if rubric_version else None
         with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
             if pending_migrations(conn):
                 _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
@@ -452,14 +496,38 @@ def parties_llm_eval(
         if not jobs:
             typer.echo("Chưa có email nào có nhãn.")
             raise typer.Exit(1)
-        items = asyncio.run(_run_llm_eval(jobs, model))
+        items = asyncio.run(_run_llm_eval(jobs, model, rubric))
+        rubric_note = f", rubric {rubric.meta.version}" if rubric else ""
         header = (
-            f"LLM {model}, prompt {PROMPT_VERSION}: {len(items)} email có nhãn"
+            f"LLM {model}, prompt {PROMPT_VERSION}{rubric_note}: {len(items)} email có nhãn"
             f" ({len({i.code for i in items})} shipment)"
         )
         typer.echo(format_llm_report(items, header))
-        out = _write_llm_eval(items, SyncConfig.from_env().data_dir, model)
+        if rubric:
+            typer.echo("\n" + format_rule_report(items, rubric.rule_ids))
+        # Có CODE thì split theo chính shipment đó, để file vẫn dùng được cho vòng sửa rubric.
+        file_split = split if not code else _split_of(selected)
+        out = _write_llm_eval(items, data_dir, model, file_split, rubric)
         typer.echo(f"\nKết quả từng email: {out}")
+
+
+def _split_of(selected: list[GoldShipment]) -> EvalSplit:
+    return EvalSplit.HOLDOUT if any(s.holdout for s in selected) else EvalSplit.DEV
+
+
+def _rubrics_dir(data_dir: Path) -> Path:
+    return data_dir / "rubrics" / "classification"
+
+
+def _load_rubric_or_fail(data_dir: Path, version: str) -> Rubric:
+    """Nạp rubric; thiếu file hoặc sai định dạng thì báo và thoát mã 1."""
+    folder = _rubrics_dir(data_dir)
+    try:
+        return load_rubric(folder, version)
+    except FileNotFoundError:
+        _fail(f"Không có rubric {version}: {folder / f'{version}.md'}")
+    except RubricError as exc:
+        _fail(f"Rubric {version} không đạt kiểm tra: {exc}")
 
 
 class _LlmJob(NamedTuple):
@@ -508,9 +576,14 @@ def _llm_eval_jobs(
     return jobs
 
 
-async def _run_llm_eval(jobs: list[_LlmJob], model: str) -> list[EvalItem]:
+async def _run_llm_eval(
+    jobs: list[_LlmJob], model: str, rubric: Rubric | None = None
+) -> list[EvalItem]:
     directory = load_party_directory()
     slots = asyncio.Semaphore(_LLM_PARALLEL)
+    classify_fn: ClassifyFn = (
+        make_claude_classify_fn(rubric) if rubric is not None else classify_with_claude
+    )
 
     async def run(job: _LlmJob) -> EvalItem:
         async with slots:
@@ -519,8 +592,9 @@ async def _run_llm_eval(jobs: list[_LlmJob], model: str) -> list[EvalItem]:
                 job.emails,
                 directory,
                 model=model,
-                classify_fn=classify_with_claude,
+                classify_fn=classify_fn,
                 blocks=job.blocks,
+                rubric=rubric,
             )
         return EvalItem(
             code=job.code,
@@ -534,8 +608,17 @@ async def _run_llm_eval(jobs: list[_LlmJob], model: str) -> list[EvalItem]:
     return list(await asyncio.gather(*(run(job) for job in jobs)))
 
 
-def _write_llm_eval(items: list[EvalItem], data_dir: Path, model: str) -> Path:
-    """Ghi kết quả từng email để so sánh trước/sau khi đổi prompt; file nằm ngoài git."""
+def _write_llm_eval(
+    items: list[EvalItem],
+    data_dir: Path,
+    model: str,
+    split: EvalSplit,
+    rubric: Rubric | None = None,
+) -> Path:
+    """Ghi kết quả từng email để so sánh trước/sau khi đổi prompt; file nằm ngoài git.
+
+    `split` và `rubric_version` ở cấp file để `rubric distill --errors` kiểm tra nguồn lỗi.
+    """
     folder = data_dir / "llm_eval"
     folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -543,10 +626,241 @@ def _write_llm_eval(items: list[EvalItem], data_dir: Path, model: str) -> Path:
     payload = {
         "model": model,
         "prompt_version": PROMPT_VERSION,
+        "split": split.value,
+        "rubric_version": rubric.meta.version if rubric else None,
         "items": [item.model_dump(mode="json") for item in items],
     }
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
     return path
+
+
+class _DevData(NamedTuple):
+    """Dữ liệu dev từ DB cho rubric: shipment dev, nhãn, email giữ riêng."""
+
+    shipments: list[ShipmentDetail]
+    labels: dict[int, Channel]
+    holdout_email_ids: frozenset[int]
+
+
+def _load_dev_data() -> _DevData:
+    """Đọc shipment gold: dev (`holdout=false`) kèm nhãn, và id mọi email của shipment giữ riêng."""
+    with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+        if pending_migrations(conn):
+            _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+        gold, repository = GoldRepository(conn), ShipmentRepository(conn)
+        dev: list[ShipmentDetail] = []
+        labels: dict[int, Channel] = {}
+        holdout: set[int] = set()
+        for listed in gold.list_gold_shipments():
+            detail = repository.get_shipment_detail(listed.code)
+            if detail is None:
+                continue
+            if listed.holdout:
+                holdout.update(email.id for email in detail.emails)
+            else:
+                dev.append(detail)
+                labels.update(gold.get_labels(listed.code))
+    return _DevData(sorted(dev, key=lambda d: d.code), labels, frozenset(holdout))
+
+
+def _read_errors_file(path: Path, from_version: str) -> list[EvalItem]:
+    """Đọc file `llm_eval` cho vòng sửa; chỉ nhận file chạy trên dev với rubric `from_version`."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        _fail(f"Không có file {path}")
+    except json.JSONDecodeError:
+        _fail(f"File {path} không phải JSON")
+    if payload.get("split") != EvalSplit.DEV.value:
+        _fail(
+            f"File lỗi chạy trên split {payload.get('split')!r}, chỉ nhận `dev`:"
+            " số trên giữ riêng không được đưa ngược cho Opus."
+        )
+    items = [EvalItem.model_validate(raw) for raw in payload.get("items", [])]
+    versions = {payload.get("rubric_version")} | {i.result.rubric_version for i in items}
+    if versions != {from_version}:
+        _fail(f"File lỗi chạy với rubric khác --from {from_version}.")
+    return items
+
+
+def _dev_errors(items: list[EvalItem], shipments: list[ShipmentDetail]) -> list[DevError]:
+    """Email Haiku gán sai hoặc uncertain, đổi `(mã, #n)` sang chỉ số dev như `build_dev_set`."""
+    index = {detail.code: k for k, detail in enumerate(shipments, start=1)}
+    errors: list[DevError] = []
+    for item in items:
+        if item.llm_correct:
+            continue
+        if item.code not in index:
+            _fail(f"File lỗi có email của {item.code}, không thuộc bộ dev hiện tại.")
+        errors.append(
+            DevError(
+                ref=dev_ref(index[item.code], item.number),
+                gold=item.gold.value,
+                predicted=item.result.group or "uncertain",
+                rules=item.result.rules,
+                reason=item.result.reason or "",
+            )
+        )
+    return errors
+
+
+def _known_key(key: str, directory: PartyDirectory) -> bool:
+    probe = key if "@" in key else f"probe@{key}"
+    return directory.channel_of(probe) is not None
+
+
+@rubric_app.command("distill")
+def rubric_distill(
+    from_version: Annotated[
+        str | None, typer.Option("--from", help="Rubric cũ (vNNN) cho vòng sửa.")
+    ] = None,
+    errors_file: Annotated[
+        Path | None,
+        typer.Option("--errors", help="File llm_eval chạy trên --split dev với rubric --from."),
+    ] = None,
+    model: Annotated[str, typer.Option("--model", help="Model viết rubric.")] = (
+        DEFAULT_DISTILL_MODEL
+    ),
+) -> None:
+    """Opus đọc email dev có nhãn, viết rubric version mới và đề xuất domain.
+
+    Gửi nội dung email dev cho Claude (được phép theo CLAUDE.md); email giữ riêng không được gửi.
+    Ghi `vNNN.md` và `vNNN.domains.json` vào `<DATA_DIR>/rubrics/classification/`; không in nội
+    dung rubric, hãy mở file để đọc.
+    """
+    with _friendly_errors():
+        if errors_file is not None and from_version is None:
+            _fail("--errors cần --from (rubric đã dùng khi đo lỗi).")
+        data_dir = SyncConfig.from_env().data_dir
+        folder = _rubrics_dir(data_dir)
+        previous = _load_rubric_or_fail(data_dir, from_version) if from_version else None
+        eval_items = (
+            _read_errors_file(errors_file, from_version)
+            if errors_file is not None and from_version
+            else None
+        )
+        data = _load_dev_data()
+        directory = load_party_directory()
+        dev = build_dev_set(data.shipments, data.labels, data.holdout_email_ids, directory)
+        if not dev:
+            _fail("Chưa có email dev nào có nhãn.")
+        errors = _dev_errors(eval_items, data.shipments) if eval_items is not None else None
+        forbidden = forbidden_terms([e for d in data.shipments for e in d.emails], directory)
+        try:
+            rubric, proposals, notes = asyncio.run(
+                distill_rubric(
+                    dev,
+                    model=model,
+                    distill_fn=distill_with_claude,
+                    forbidden=forbidden,
+                    previous=previous,
+                    errors=errors,
+                )
+            )
+        except RubricError as exc:
+            _fail(f"Rubric model viết không đạt kiểm tra, không ghi file: {exc}")
+        version = next_version(folder)
+        meta = rubric.meta.model_copy(update={"version": version, "parent": from_version})
+        rubric = rubric.model_copy(update={"meta": meta})
+        proposals = [p for p in proposals if not _known_key(p.key, directory)]
+        path = save_rubric(rubric, folder)
+        domains = {
+            "version": version,
+            "dev_codes": {str(k): d.code for k, d in enumerate(data.shipments, start=1)},
+            "notes": notes,
+            "proposals": [p.model_dump(mode="json") for p in proposals],
+        }
+        (folder / f"{version}.domains.json").write_text(
+            json.dumps(domains, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        typer.echo(
+            f"Rubric {version}: {len(rubric.rule_ids)} luật, {len(proposals)} đề xuất domain"
+            f" ({len(dev)} email dev).\nFile: {path}"
+        )
+
+
+@rubric_app.command("check")
+def rubric_check(version: str = typer.Argument(..., help="Version rubric, ví dụ v002.")) -> None:
+    """Kiểm tra lại rubric (sau khi sửa tay): định dạng, mã luật, độ dài, tên khách."""
+    with _friendly_errors():
+        folder = _rubrics_dir(SyncConfig.from_env().data_dir)
+        try:
+            rubric = load_rubric(folder, version)
+            previous = None
+            if rubric.meta.parent and (folder / f"{rubric.meta.parent}.md").is_file():
+                previous = load_rubric(folder, rubric.meta.parent)
+            data = _load_dev_data()
+            emails = [e for d in data.shipments for e in d.emails]
+            validate_rubric(rubric, forbidden_terms(emails, load_party_directory()), previous)
+        except FileNotFoundError:
+            _fail(f"Không có rubric {version}: {folder / f'{version}.md'}")
+        except RubricError as exc:
+            _fail(f"Rubric {version} không đạt: {exc}")
+        typer.echo("OK")
+
+
+def _example_with_code(example: str, dev_codes: dict[str, str]) -> str:
+    """`dev 1#3` → `dev 1#3 (AE-1 #3)` để user mở web."""
+    k, _, n = example.removeprefix("dev ").partition("#")
+    code = dev_codes.get(k.strip())
+    return f"{example} ({code} #{n.strip()})" if code else example
+
+
+def _proposal_entry(proposal: DomainProposal) -> PartyEntry:
+    """Khóa bảng tra cho một đề xuất; domain công cộng chỉ nhận theo địa chỉ."""
+    party = Channel(proposal.party)
+    if "@" in proposal.key:
+        return entry_for(proposal.key, party)
+    entry = entry_for(f"probe@{proposal.key}", party)
+    if entry.kind != "domain":
+        raise InvalidEntryError(f"{proposal.key} là domain công cộng, chỉ thêm theo địa chỉ")
+    return entry
+
+
+def _ask_yns(question: str) -> str:
+    while True:
+        answer = str(typer.prompt(question)).strip().lower()
+        if answer in ("y", "n", "s"):
+            return answer
+        typer.echo("Trả lời y, n hoặc s.")
+
+
+@rubric_app.command("domains")
+def rubric_domains(version: str = typer.Argument(..., help="Version rubric, ví dụ v001.")) -> None:
+    """Duyệt từng đề xuất domain của Opus.
+
+    Trả lời `y` để thêm vào bảng tra, `n` để bỏ mục này, `s` để bỏ qua các mục còn lại.
+    """
+    with _friendly_errors():
+        path = _rubrics_dir(SyncConfig.from_env().data_dir) / f"{version}.domains.json"
+        if not path.is_file():
+            _fail(f"Không có file đề xuất {path}")
+        data = json.loads(path.read_text(encoding="utf-8"))
+        proposals = [DomainProposal.model_validate(raw) for raw in data.get("proposals", [])]
+        dev_codes: dict[str, str] = data.get("dev_codes", {})
+        directory = load_party_directory()
+        pending = [p for p in proposals if not _known_key(p.key, directory)]
+        if not pending:
+            typer.echo("Không còn đề xuất nào chưa có trong bảng tra.")
+            return
+        for proposal in pending:
+            examples = ", ".join(_example_with_code(e, dev_codes) for e in proposal.examples)
+            typer.echo(f"\n{proposal.key} → {proposal.party}: {proposal.reason}")
+            typer.echo(f"  ví dụ: {examples or '-'}")
+            answer = _ask_yns("Thêm vào bảng tra? (y/n/s)")
+            if answer == "s":
+                typer.echo("Bỏ qua các đề xuất còn lại.")
+                return
+            if answer == "n":
+                continue
+            try:
+                add_party_entry(
+                    _proposal_entry(proposal), note=f"{date.today():%Y-%m-%d} rubric {version}"
+                )
+            except (AlreadyKnownError, InvalidEntryError) as exc:
+                typer.echo(f"  Không thêm: {exc}")
+                continue
+            typer.echo("  Đã thêm.")
 
 
 @app.command("web")

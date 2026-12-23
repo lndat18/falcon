@@ -1,6 +1,7 @@
 """LLM phân loại từng email, đọc lùi khi thiếu thông tin (`classification_spec_v3.md` mục 5, 6).
 
 Vòng phân loại (`classify_email`) là hàm thuần trừ lời gọi `classify_fn`; test thay bằng hàm giả.
+Có rubric (`rubric_spec.md` mục 6) thì rubric nối cuối system prompt và model trả thêm mã luật.
 `classify_with_claude` là `classify_fn` thật, khóa phiên Claude như `classifier.py` v1: email là dữ
 liệu không tin cậy nên không công cụ, không nạp cấu hình dự án, một lượt trả lời theo schema.
 """
@@ -18,11 +19,15 @@ from falcon.agent.classification.email_input import (
     render_prompt,
 )
 from falcon.agent.classification.lookback import MAX_LOOKBACK, lookback_chain
+from falcon.agent.classification.rubric import Rubric
 from falcon.backend.shipments.models import EmailView
 from falcon.backend.shipments.parties import PartyDirectory
 
 PROMPT_VERSION = "v3.0"
-"""Tăng khi đổi `SYSTEM_PROMPT` hoặc cách dựng input trong `email_input`."""
+"""Tăng khi đổi `SYSTEM_PROMPT` hoặc cách dựng input trong `email_input`.
+
+Rubric có version riêng (`EmailClassification.rubric_version`), không đổi số này.
+"""
 
 Group = Literal["shipper", "agency", "airline", "warehouse", "trucker", "internal"]
 Confidence = Literal["high", "medium", "low"]
@@ -62,6 +67,36 @@ Quy tắc:
 """
 
 
+RUBRIC_INSTRUCTIONS = """\
+
+Rubric: các luật trong thẻ <rubric> bên dưới đúc kết từ email đã được người duyệt gán nhóm. Dùng các
+luật này để quyết. Điền `rules` bằng mã luật (R<số>) đã dựa vào. Không luật nào khớp thì để `rules`
+rỗng, dựa vào định nghĩa nhóm ở trên và nêu rõ điều đó trong `reason`. Không bịa mã luật.
+"""
+
+
+def build_system_prompt(rubric: Rubric | None) -> str:
+    """Dựng system prompt: `SYSTEM_PROMPT` v3, cộng rubric (nếu có) đặt cuối.
+
+    Phần rubric giống nhau ở mọi lần gọi nên đặt cuối để được prompt caching.
+
+    Args:
+        rubric: Rubric đã kiểm tra, hoặc `None`.
+
+    Returns:
+        Đúng `SYSTEM_PROMPT` khi không có rubric; ngược lại thêm hướng dẫn và thẻ
+        `<rubric version="vNNN">`.
+
+    """
+    if rubric is None:
+        return SYSTEM_PROMPT
+    body = rubric.body.strip("\n")
+    return (
+        f"{SYSTEM_PROMPT}{RUBRIC_INSTRUCTIONS}\n"
+        f'<rubric version="{rubric.meta.version}">\n{body}\n</rubric>\n'
+    )
+
+
 class EmailVerdict(BaseModel):
     """Một lượt trả lời của model."""
 
@@ -71,6 +106,10 @@ class EmailVerdict(BaseModel):
     evidence: str | None = Field(description="Chép nguyên văn từ input; null khi need_context.")
     reason: str = Field(description="Một đến hai câu; khi need_context nói rõ thiếu gì.")
     signals: list[str] = Field(description="Đặc trưng đã dựa vào.")
+    rules: list[str] = Field(
+        default_factory=list,
+        description="Mã luật rubric (R<số>) đã dựa vào; rỗng khi không có rubric.",
+    )
 
 
 class EmailClassification(BaseModel):
@@ -88,6 +127,14 @@ class EmailClassification(BaseModel):
     final_status: Literal["classified", "uncertain"]
     model: str
     prompt_version: str
+    reason: str | None = Field(
+        default=None, description="Lý do model đưa ra; vòng sửa rubric đọc lại (rubric_spec mục 5)."
+    )
+    rules: list[str] = Field(default_factory=list, description="Mã luật model đã dẫn.")
+    unknown_rules: list[str] = Field(
+        default_factory=list, description="Mã model dẫn nhưng không có trong rubric."
+    )
+    rubric_version: str | None = None
 
 
 ClassifyFn = Callable[[str, str], Awaitable[EmailVerdict]]
@@ -103,6 +150,7 @@ async def classify_email(
     classify_fn: ClassifyFn,
     blocks: dict[int, EmailBlock] | None = None,
     internal_addresses: frozenset[str] = frozenset(),
+    rubric: Rubric | None = None,
 ) -> EmailClassification:
     """Phân loại một email, lùi từng email một (tối đa `MAX_LOOKBACK`) khi model chưa chắc.
 
@@ -114,10 +162,11 @@ async def classify_email(
         classify_fn: Hàm gọi model.
         blocks: Kết quả `build_email_blocks` đã tính sẵn cho cả shipment; `None` thì tự dựng.
         internal_addresses: Địa chỉ riêng lẻ của nhân viên Baylink ngoài domain Baylink.
+        rubric: Rubric mà `classify_fn` đang dùng; để đối chiếu mã luật model dẫn.
 
     Returns:
-        `final_status="classified"` khi model chắc (high/medium) và bằng chứng có trong input;
-        ngược lại `uncertain` với `group=None`.
+        `final_status="classified"` khi model chắc (high/medium), bằng chứng có trong input và (khi
+        có rubric) không phải mọi mã luật dẫn đều lạ; ngược lại `uncertain` với `group=None`.
 
     Raises:
         KeyError: `email_id` không có trong `emails`.
@@ -139,7 +188,12 @@ async def classify_email(
         used += 1  # lùi thêm đúng một email
 
     evidence_found = verdict.evidence is not None and _contains(prompt, verdict.evidence)
-    classified = _is_sure(verdict) and evidence_found
+    rules = verdict.rules if rubric is not None else []
+    known = set(rubric.rule_ids) if rubric is not None else set()
+    unknown_rules = [rule for rule in rules if rule not in known]
+    # Mọi mã đều lạ thì coi như bằng chứng bịa (spec mục 6).
+    invented_rules = bool(rules) and len(unknown_rules) == len(rules)
+    classified = _is_sure(verdict) and evidence_found and not invented_rules
     return EmailClassification(
         email_id=email_id,
         group=verdict.group if classified else None,
@@ -151,11 +205,15 @@ async def classify_email(
         final_status="classified" if classified else "uncertain",
         model=model,
         prompt_version=PROMPT_VERSION,
+        reason=verdict.reason,
+        rules=rules,
+        unknown_rules=unknown_rules,
+        rubric_version=rubric.meta.version if rubric is not None else None,
     )
 
 
 async def classify_with_claude(prompt_text: str, model: str) -> EmailVerdict:
-    """`classify_fn` thật: gọi Claude (Agent SDK).
+    """`classify_fn` thật không rubric: gọi Claude (Agent SDK).
 
     Args:
         prompt_text: Kết quả `render_prompt`.
@@ -168,10 +226,32 @@ async def classify_with_claude(prompt_text: str, model: str) -> EmailVerdict:
         RuntimeError: Khi Claude không trả kết quả hợp lệ. Thông điệp không chứa nội dung email.
 
     """
+    return await _call_claude(prompt_text, model, SYSTEM_PROMPT)
+
+
+def make_claude_classify_fn(rubric: Rubric | None) -> ClassifyFn:
+    """Tạo `classify_fn` thật dùng `build_system_prompt(rubric)`.
+
+    Args:
+        rubric: Rubric đã kiểm tra, hoặc `None` (như `classify_with_claude`).
+
+    Returns:
+        Hàm `(prompt_text, model) -> verdict`; lỗi như `classify_with_claude`.
+
+    """
+    system_prompt = build_system_prompt(rubric)
+
+    async def classify(prompt_text: str, model: str) -> EmailVerdict:
+        return await _call_claude(prompt_text, model, system_prompt)
+
+    return classify
+
+
+async def _call_claude(prompt_text: str, model: str, system_prompt: str) -> EmailVerdict:
     with tempfile.TemporaryDirectory() as empty_dir:
         options = ClaudeAgentOptions(
             model=model,
-            system_prompt=SYSTEM_PROMPT,
+            system_prompt=system_prompt,
             tools=[],  # email là dữ liệu không tin cậy
             setting_sources=[],
             max_turns=1,
