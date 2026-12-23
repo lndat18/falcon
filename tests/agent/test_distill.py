@@ -134,8 +134,8 @@ def test_dev_set_rejects_holdout_email() -> None:
 
 def test_dev_set_rejects_holdout_email_shared_by_two_shipments() -> None:
     """Mục 5.1: email nằm trong cả shipment dev và giữ riêng vẫn bị chặn."""
-    shared = mail(50, to=[MARIA], body="BODY-50")
-    shipments = [ShipmentDetail(code="AE-1", emails=[shared])]
+    shared = mail(50, sent_at=at(2), to=[MARIA], body="BODY-50")
+    shipments = [ShipmentDetail(code=code, emails=[shared]) for code in ("AE-1", "AE-2")]
     with pytest.raises(ValueError):
         build_dev_set(shipments, {50: Channel.SHIPPER}, frozenset({50}), DIRECTORY)
 
