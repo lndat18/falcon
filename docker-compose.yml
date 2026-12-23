@@ -63,6 +63,9 @@ services:
     <<: *app
     command: ["web", "--host", "0.0.0.0"]
     restart: unless-stopped
+    # Chạy bằng uid của người dùng máy host để ghi được config/ (thư mục của host, mode 755) và
+    # file ghi ra vẫn thuộc về họ, sửa tay được. Máy khác uid 1000 thì đặt FALCON_UID/FALCON_GID.
+    user: "${FALCON_UID:-1000}:${FALCON_GID:-1000}"
     volumes:
       # Ghi đè cả danh sách (YAML thay cả khối): liệt kê lại DATA_DIR. web ghi parties.toml
       # khi user duyệt nhãn (parties_edit_spec.md), nên config không :ro.
