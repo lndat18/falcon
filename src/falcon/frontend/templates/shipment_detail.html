@@ -108,7 +108,11 @@
             {% for party in gold_parties %}
             <option value="{{ party }}"{% if gold.get(e.id) == party %} selected{% endif %}>{{ party }}</option>
             {% endfor %}
-          </select></dd>
+          </select>
+            <div class="party-box" data-email-id="{{ e.id }}" data-unknown="{{ channels.unknown_by_email.get(e.id, []) | tojson | forceescape }}" role="status" aria-live="polite">
+              {%- if gold.get(e.id) and channels.unknown_by_email.get(e.id) %}
+              <button type="button" class="party-retry" title="Địa chỉ lạ: {{ channels.unknown_by_email[e.id] | join(', ') }}">Thêm địa chỉ lạ vào bảng tra</button>
+              {%- endif %}</div></dd>
           <div class="detail">
             {{ recipients("To", contacts(e.to_addrs, e.to_names)) }}
             {% if e.cc_addrs %}{{ recipients("Cc", contacts(e.cc_addrs, e.cc_names)) }}{% endif %}
@@ -167,7 +171,83 @@
       const progress = document.getElementById("gold-progress");
       const done = new Set([...document.querySelectorAll(".gold-select")].filter((s) => s.value).map((s) => s.dataset.emailId)).size;
       progress.textContent = `Đã duyệt ${done}/${progress.dataset.total}`;
+      if (select.value) syncParties(id);
     });
+  }
+  // Bảng tra nhóm (parties_edit_spec.md mục 3, 4): sau khi lưu nhãn, server tự thêm khóa lạ
+  // khi không mơ hồ (kèm Hoàn tác), hỏi từng khóa khi mơ hồ, chặn khi shipment giữ riêng.
+  const SHIPMENT = {{ shipment.code | tojson }};
+  const PARTIES = {{ gold_parties | tojson }};
+  const postForm = (path, fields) => fetch(`/shipments/${encodeURIComponent(SHIPMENT)}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(fields),
+  });
+  const makeButton = (text, onClick) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = text; b.addEventListener("click", onClick);
+    return b;
+  };
+  const describe = (e) => `${e.kind === "domain" ? "domain" : "địa chỉ"} ${e.value} \u2192 ${e.party}`;
+  const failure = async (res) => {
+    const body = await res.json().catch(() => ({}));
+    return typeof body.detail === "string" ? body.detail : `Lỗi ${res.status}`;
+  };
+  function showAdded(box, entry) {
+    box.replaceChildren();
+    const text = document.createElement("span");
+    text.textContent = `Đã thêm ${describe(entry)} `;
+    const undo = makeButton("Hoàn tác", async () => {
+      undo.disabled = true;
+      const res = await postForm("/parties/undo", entry).catch(() => null);
+      box.replaceChildren(document.createTextNode(
+        !res || !res.ok ? "Không hoàn tác được." : (await res.json()).removed ? `Đã hoàn tác ${describe(entry)}. Tải lại trang để cập nhật nhóm.` : "Mục này không còn trong bảng tra."));
+    });
+    box.append(text, undo);
+  }
+  // Địa chỉ thật trong email có khóa này (server chỉ nhận địa chỉ nằm trong From/To/Cc).
+  const sourceAddress = (emailId, entry) => {
+    const box = document.querySelector(`.party-box[data-email-id="${emailId}"]`);
+    const known = JSON.parse(box.dataset.unknown || "[]");
+    return known.find((a) => a.toLowerCase() === entry.value || a.toLowerCase().endsWith(`@${entry.value}`)) || entry.value;
+  };
+  function showAsk(box, emailId, entries) {
+    box.replaceChildren();
+    const intro = document.createElement("div");
+    intro.className = "muted";
+    intro.textContent = "Chưa rõ khóa nào thuộc nhóm nào. Chọn nhóm rồi bấm Thêm cho từng khóa:";
+    box.append(intro);
+    for (const entry of entries) {
+      const row = document.createElement("div");
+      const name = document.createElement("span");
+      name.textContent = `${entry.value} `;
+      const pick = document.createElement("select");
+      pick.setAttribute("aria-label", `Nhóm của ${entry.value}`);
+      for (const party of PARTIES) pick.add(new Option(party, party, false, party === entry.party));
+      const add = makeButton(`Thêm ${entry.kind === "domain" ? "domain" : "địa chỉ"}`, async () => {
+        add.disabled = true;
+        const res = await postForm("/parties", { email_id: emailId, address: sourceAddress(emailId, entry), party: pick.value }).catch(() => null);
+        if (res && res.ok) { row.replaceChildren(); showAdded(row, (await res.json()).entries[0]); return; }
+        add.disabled = false;
+        row.append(document.createTextNode(` ${res ? await failure(res) : "Không kết nối được."}`));
+      });
+      row.append(name, pick, add);
+      box.append(row);
+    }
+  }
+  async function syncParties(emailId) {
+    const box = document.querySelector(`.party-box[data-email-id="${emailId}"]`);
+    const res = await postForm("/parties/auto", { email_id: emailId }).catch(() => null);
+    if (!box) return;
+    if (!res || !res.ok) { box.textContent = res ? await failure(res) : "Không cập nhật được bảng tra."; return; }
+    const { status, entries } = await res.json();
+    if (status === "added") showAdded(box, entries[0]);
+    else if (status === "ask") showAsk(box, emailId, entries);
+    else if (status === "blocked") box.textContent = "Shipment giữ riêng: không thêm vào bảng tra";
+    else box.replaceChildren();
+  }
+  for (const retry of document.querySelectorAll(".party-retry")) {
+    retry.addEventListener("click", () => syncParties(retry.closest(".party-box").dataset.emailId));
   }
   document.getElementById("gold-accept").addEventListener("submit", (event) => {
     const count = event.currentTarget.dataset.count;
