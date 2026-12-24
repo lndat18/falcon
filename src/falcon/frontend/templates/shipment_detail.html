@@ -124,7 +124,7 @@
             {% endfor %}
           </select>
             <div class="party-box" data-email-id="{{ e.id }}" data-unknown="{{ channels.unknown_by_email.get(e.id, []) | tojson | forceescape }}" role="status" aria-live="polite">
-              {%- if gold.get(e.id) and channels.unknown_by_email.get(e.id) %}
+              {%- if not holdout and gold.get(e.id) and channels.unknown_by_email.get(e.id) %}
               <button type="button" class="party-retry" title="Địa chỉ lạ: {{ channels.unknown_by_email[e.id] | join(', ') }}">Thêm địa chỉ lạ vào bảng tra</button>
               {%- endif %}</div></dd>
           <div class="detail">
