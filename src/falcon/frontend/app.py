@@ -74,6 +74,8 @@ _VIEWABLE_TYPES = {
 UNASSIGNED_LIMIT = 500
 AttachmentId = Annotated[int, PathParam(ge=1, le=_MAX_BIGINT)]
 
+_EPOCH = datetime.min.replace(tzinfo=UTC)
+
 
 def sanitize_filename(filename: str) -> str:
     """Làm sạch tên file gửi kèm Content-Disposition.
@@ -288,8 +290,11 @@ def create_app(
             channels = build_channel_view(detail.emails, load_party_directory())
             gold = GoldRepository(conn)
             labels = {email_id: party.value for email_id, party in gold.get_labels(code).items()}
+            ordered = sorted(detail.emails, key=lambda e: (e.sent_at or _EPOCH, e.id))
             context = {
                 "shipment": detail,
+                # Số thứ tự #n như `parties eval`/`llm-eval` in ra, để tìm email theo báo cáo.
+                "numbers": {e.id: n for n, e in enumerate(ordered, start=1)},
                 "today": date.today(),
                 "channels": channels,
                 "gold": labels,
