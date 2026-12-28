@@ -16,7 +16,9 @@ from falcon.agent.classification.ai_groups import (
 )
 from falcon.agent.classification.email_classifier import PROMPT_VERSION, EmailVerdict
 from falcon.agent.classification.rubric import Rubric, parse_rubric
+from falcon.agent.cleaning.signature_llm import pending_blocks
 from falcon.backend.shipments.ai_groups import AiGroup
+from falcon.backend.shipments.models import SignatureFields
 from falcon.backend.shipments.parties import Channel
 
 from .classification_v3_data import DIRECTORY, STRANGER, mail
@@ -325,3 +327,34 @@ def test_report_reflects_accuracy(confidence: str) -> None:
     right = [_row(i, "classified", "agency", confidence, "agency") for i in (1, 2, 3)]
     wrong = [*right[:2], _row(3, "classified", "agency", confidence, "shipper")]
     assert format_ai_report(right) != format_ai_report(wrong)
+
+
+# --- chữ ký (cleaning_spec.md mục 9) ---
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_run_jobs_passes_signatures_to_prompt(known: bool) -> None:
+    """`run_jobs` nhận `signatures=` (tùy chọn) và truyền tiếp tới `classify_email`."""
+    body = "Cargo ready.\n\nRegards,\nPat\nZeta Freight LLC\nTel: 555-010-2233"
+    email = mail(1, sender=STRANGER, body=body)
+    ((key, _),) = pending_blocks([email], set())
+    prompts: list[str] = []
+
+    async def classify(prompt: str, model: str) -> EmailVerdict:
+        prompts.append(prompt)
+        return _verdict(1, None)
+
+    saved: list[AiGroup] = []
+    asyncio.run(
+        run_jobs(
+            [Job("AE-100", 1, [email])],
+            DIRECTORY,
+            model="haiku",
+            rubric=None,
+            classify_fn=classify,
+            save=saved.append,
+            signatures={key: SignatureFields(company="Zeta Freight LLC")} if known else None,
+        )
+    )
+    assert ("| Zeta Freight LLC" in prompts[0]) is known
+    assert ("Tel: 555-010-2233" in prompts[0]) is not known

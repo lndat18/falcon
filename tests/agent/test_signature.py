@@ -97,9 +97,13 @@ def test_split_signature_closer_must_be_whole_line_mục_4_4() -> None:
         "Total weight: 1200 lbs",
         "Rate: $450.00",
         "Pickup appointment at 2:00 PM",
-        "P.S. Please use the back gate.",
+        "P.S. Use the back gate.",
+        "Can the driver come on Friday?",
+        "Please use the back gate.",
+        "Kindly confirm the booking.",
+        "Pls send the packing list.",
     ],
-    ids=["measure", "weight", "money", "time", "ps"],
+    ids=["measure", "weight", "money", "time", "ps", "question", "please", "kindly", "pls"],
 )
 def test_split_signature_keeps_cargo_lines_in_body_mục_4_4(kept: str) -> None:
     body, block = split_signature(f"Cargo is ready.\n\nRegards,\n{SIGNATURE}\n\n{kept}")
@@ -108,6 +112,21 @@ def test_split_signature_keeps_cargo_lines_in_body_mục_4_4(kept: str) -> None:
     assert kept not in block
     assert "Zeta Freight LLC" in block
     assert "Zeta Freight LLC" not in body
+
+
+def test_split_signature_thanks_in_the_middle_keeps_content_mục_4_4() -> None:
+    """Câu chào CUỐI có dấu hiệu chữ ký mới là điểm cắt."""
+    middle = "Booking is confirmed.\nThanks.\nThe driver will call the warehouse."
+    body, block = split_signature(f"{middle}\n\nRegards,\n{SIGNATURE}")
+    assert body.strip() == middle
+    assert block.splitlines()[0].strip() == "Regards,"
+    assert "Zeta Freight LLC" in block
+
+
+def test_split_signature_last_closer_without_sign_is_ignored_mục_4_4() -> None:
+    body, block = split_signature(f"Cargo is ready.\n\nRegards,\n{SIGNATURE}\nThanks")
+    assert body.strip() == "Cargo is ready."
+    assert block.splitlines()[0].strip() == "Regards,"
 
 
 # --- block_key (mục 9) ---

@@ -7,7 +7,7 @@
 
 import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, ClassVar
@@ -16,6 +16,7 @@ import pytest
 from typer.testing import CliRunner
 
 from falcon.agent.classification.ai_groups import Job, RunSummary
+from falcon.agent.cleaning.signature_llm import pending_blocks
 from falcon.backend.shipments.ai_groups import AiGroup
 from falcon.backend.shipments.models import EmailView, SignatureFields
 from falcon.backend.shipments.parties import Channel, PartyDirectory
@@ -105,6 +106,7 @@ class Env:
         self.runs: list[dict[str, Any]] = []
         self.events: list[str] = []
         self.blocks: list[str] = []
+        self.signatures: dict[str, SignatureFields] = {}
         self.extract_fails = False
         email = EmailView(
             id=1,
@@ -135,8 +137,9 @@ class Env:
         classify_fn: object,
         save: Callable[[AiGroup], None],
         parallel: int = 4,
-        **_: object,  # spec không định cách truyền chữ ký vào `run_jobs`
+        signatures: Mapping[str, SignatureFields] | None = None,
     ) -> RunSummary:
+        self.signatures = dict(signatures or {})
         self.events.append("run_jobs")
         self.runs.append({"jobs": list(jobs), "model": model, "rubric": rubric})
         for job in jobs:
@@ -288,6 +291,7 @@ def test_run_extracts_signatures_before_classifying(env: Env) -> None:
     assert "Zeta Freight LLC" in env.blocks[0]
     assert "SECRET-BODY" not in env.blocks[0]
     assert [f.company for f in FakeSignatures.saved.values()] == ["Zeta Freight LLC"]
+    assert env.signatures == FakeSignatures.saved
     assert "SECRET" not in result.output
     assert "Zeta" not in result.output
 
@@ -312,3 +316,14 @@ def test_run_continues_when_signature_store_fails(env: Env) -> None:
     assert result.exit_code == 0, result.output
     assert [g.email_id for g in FakeAi.saved] == [1]
     assert "SECRET" not in result.output
+
+
+def test_run_uses_stored_signatures_without_extracting_again(env: Env) -> None:
+    """`cleaning_spec.md` mục 5, 9: đọc `email_signatures`, khối đã có thì không gọi lại."""
+    env.add_signature()
+    ((key, _),) = pending_blocks(env.jobs[0].emails, set())
+    FakeSignatures.saved = {key: SignatureFields(company="Zeta Freight LLC")}
+    result = run("run", "--rubric", "v001")
+    assert result.exit_code == 0, result.output
+    assert env.events == ["run_jobs"]
+    assert env.signatures == FakeSignatures.saved

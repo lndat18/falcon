@@ -14,7 +14,8 @@ from falcon.agent.classification.email_classifier import (
     classify_email,
 )
 from falcon.agent.classification.email_input import build_email_blocks
-from falcon.backend.shipments.models import EmailView
+from falcon.agent.cleaning.signature_llm import pending_blocks
+from falcon.backend.shipments.models import EmailView, SignatureFields
 
 from .classification_v3_data import DIRECTORY, MARIA, at, mail
 
@@ -247,3 +248,19 @@ def test_internal_addresses_passed_through() -> None:
     _run(script, email_id=1, emails=emails, internal_addresses=frozenset({gmail}))
     from_line = next(ln for ln in script.prompts[0].splitlines() if ln.startswith("From:"))
     assert "[internal]" in from_line
+
+
+def test_signatures_reach_the_prompt() -> None:
+    """`cleaning_spec.md` mục 9: `classify_email` nhận `signatures=` cho bước dựng khối."""
+    body = f"{PHRASE}\n\nRegards,\nMaria\nZeta Freight LLC\nTel: 555-010-2233"
+    emails = [mail(1, sender=MARIA, body=body)]
+    ((key, _),) = pending_blocks(emails, set())
+    script = Script(_verdict())
+    _run(
+        script,
+        email_id=1,
+        emails=emails,
+        signatures={key: SignatureFields(company="Zeta Freight LLC")},
+    )
+    assert "| Zeta Freight LLC" in script.prompts[0]
+    assert "Tel: 555-010-2233" not in script.prompts[0]

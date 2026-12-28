@@ -1,7 +1,8 @@
 """Test `falcon rubric distill|check|domains` và `parties llm-eval --rubric` (`rubric_spec.md`).
 
 Giả định về chỗ ghép: `falcon.cli` dùng các tên `make_dict_connection`, `pending_migrations`,
-`GoldRepository`, `ShipmentRepository`, `distill_with_claude`, `make_claude_classify_fn`.
+`GoldRepository`, `ShipmentRepository`, `SignatureRepository`, `distill_with_claude`,
+`make_claude_classify_fn`.
 Bảng tra và `DATA_DIR` là file tạm (`PARTIES_FILE`, `DATA_DIR`): không đụng file thật. File lỗi cho
 `--errors` luôn do chính `llm-eval` ghi ra, nên test không giả định cấu trúc JSON.
 """
@@ -12,15 +13,16 @@ import tomllib
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from typer.testing import CliRunner
 
 from falcon.agent.classification.distill import DistillOutput, DomainProposal
 from falcon.agent.classification.email_classifier import EmailVerdict
+from falcon.agent.cleaning.signature_llm import pending_blocks
 from falcon.backend.shipments.gold import GoldShipment
-from falcon.backend.shipments.models import EmailView, ShipmentDetail
+from falcon.backend.shipments.models import EmailView, ShipmentDetail, SignatureFields
 from falcon.backend.shipments.parties import Channel
 from falcon.cli import app
 
@@ -136,6 +138,19 @@ class FakeShipments:
         return ShipmentDetail(code=code.upper(), emails=list(reversed(emails)))
 
 
+class FakeSignatures:
+    stored: ClassVar[dict[str, SignatureFields]] = {}
+
+    def __init__(self, conn: object) -> None:
+        pass
+
+    def get(self, keys: object) -> dict[str, SignatureFields]:
+        return dict(FakeSignatures.stored)
+
+    def all_keys(self) -> set[str]:
+        return set(FakeSignatures.stored)
+
+
 def _proposal(key: str, party: str = "trucker") -> DomainProposal:
     return DomainProposal.model_validate(
         {"key": key, "party": party, "examples": ["dev 1#3"], "reason": "vì vậy"}
@@ -227,6 +242,8 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
     monkeypatch.setattr("falcon.cli.pending_migrations", lambda conn: [])
     monkeypatch.setattr("falcon.cli.GoldRepository", FakeGold)
     monkeypatch.setattr("falcon.cli.ShipmentRepository", FakeShipments)
+    monkeypatch.setattr("falcon.cli.SignatureRepository", FakeSignatures, raising=False)
+    FakeSignatures.stored = {}
     monkeypatch.setattr("falcon.cli.distill_with_claude", state.distill)
     monkeypatch.setattr("falcon.cli.make_claude_classify_fn", state.make_classify)
     monkeypatch.setattr("falcon.cli.classify_with_claude", state.plain_classify, raising=False)
@@ -503,3 +520,57 @@ def test_llm_eval_missing_rubric_file(env: Env) -> None:
     assert result.exit_code != 0
     assert "v009" in result.output
     assert env.classify_calls == 0
+
+
+# --- chữ ký khi đo và đúc kết (cleaning_spec.md mục 9) ---
+
+
+@pytest.fixture
+def signed(env: Env, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Email 11 do người ngoài gửi, có chữ ký đã lưu; trả danh sách khối bị gửi đi rút lại."""
+    body = "MAILBODY-11\n\nRegards,\nMaria\nZeta Freight LLC\nTel: 555-010-2233"
+    email = DETAILS["AE-1"][1].model_copy(
+        update={"from_addr": MARIA, "to_addrs": [OPS], "body_text": body}
+    )
+    first, _, *rest = DETAILS["AE-1"]
+    monkeypatch.setitem(DETAILS, "AE-1", [first, email, *rest])
+    ((key, _),) = pending_blocks([email], set())
+    FakeSignatures.stored = {key: SignatureFields(company="Zeta Freight LLC")}
+    calls: list[str] = []
+
+    async def extract(block: str, model: str) -> SignatureFields:
+        calls.append(block)
+        return SignatureFields()
+
+    monkeypatch.setattr("falcon.cli.extract_with_claude", extract, raising=False)
+    monkeypatch.setattr("falcon.agent.cleaning.signature_llm.extract_with_claude", extract)
+    return calls
+
+
+def test_distill_reads_stored_signatures(env: Env, signed: list[str]) -> None:
+    result = _distill()
+    assert result.exit_code == 0, result.output
+    assert "| Zeta Freight LLC" in env.prompts[0]
+    assert "Tel: 555-010-2233" not in env.prompts[0]
+    assert signed == []
+
+
+@pytest.mark.parametrize("rubric", [True, False])
+def test_llm_eval_reads_stored_signatures(
+    env: Env, signed: list[str], monkeypatch: pytest.MonkeyPatch, rubric: bool
+) -> None:
+    prompts: list[str] = []
+    original = env.classify
+
+    async def capture(prompt: str, model: str) -> EmailVerdict:
+        prompts.append(prompt)
+        return await original(prompt, model)
+
+    monkeypatch.setattr(env, "classify", capture)
+    if rubric:
+        env.write_rubric()
+    result = _llm_eval(*(["--rubric", "v001"] if rubric else []))
+    assert result.exit_code == 0, result.output
+    assert any("| Zeta Freight LLC" in prompt for prompt in prompts)
+    assert all("Tel: 555-010-2233" not in prompt for prompt in prompts)
+    assert signed == []

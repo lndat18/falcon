@@ -6,12 +6,13 @@ Giả định về chỗ ghép (như `test_parties_eval_cli.py`): `falcon.cli` d
 """
 
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from typer.testing import CliRunner
 
-from falcon.backend.shipments.models import EmailView, ShipmentDetail
+from falcon.agent.cleaning.signature_llm import pending_blocks
+from falcon.backend.shipments.models import EmailView, ShipmentDetail, SignatureFields
 from falcon.backend.shipments.parties import Channel, PartyDirectory
 from falcon.cli import app
 
@@ -41,6 +42,9 @@ def mail(
     )
 
 
+_EXTRA: dict[str, list[EmailView]] = {}
+
+
 def _details() -> dict[str, list[EmailView]]:
     emails = [
         mail(10, sender=OPS, to=[KNOWN], subject="SUBJ-ONE", body="BODY-ONE", sent_at=at(1)),
@@ -48,7 +52,7 @@ def _details() -> dict[str, list[EmailView]]:
         mail(12, sender=OPS, to=[KNOWN], subject="SUBJ-THREE", body="BODY-THREE", sent_at=at(3)),
         mail(13, sender=OPS, to=[STRANGER_B], subject="SUBJ-FOUR", body="BODY-FOUR", sent_at=at(4)),
     ]
-    return {"AE-1": list(reversed(emails))}  # repo trả giảm dần
+    return {"AE-1": list(reversed(emails)), **_EXTRA}  # repo trả giảm dần
 
 
 class FakeConn:
@@ -68,6 +72,19 @@ class FakeShipments:
         return None if emails is None else ShipmentDetail(code=code.upper(), emails=emails)
 
 
+class FakeSignatures:
+    stored: ClassVar[dict[str, SignatureFields]] = {}
+
+    def __init__(self, conn: object) -> None:
+        pass
+
+    def get(self, keys: object) -> dict[str, SignatureFields]:
+        return dict(FakeSignatures.stored)
+
+    def all_keys(self) -> set[str]:
+        return set(FakeSignatures.stored)
+
+
 @pytest.fixture(autouse=True)
 def _wire(monkeypatch: pytest.MonkeyPatch) -> None:
     directory = PartyDirectory(domains={"known.example": Channel.AGENCY})
@@ -77,6 +94,8 @@ def _wire(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("falcon.cli.pending_migrations", lambda conn: [])
     monkeypatch.setattr("falcon.cli.ShipmentRepository", FakeShipments)
     monkeypatch.setattr("falcon.cli.load_party_directory", lambda *a, **k: directory)
+    monkeypatch.setattr("falcon.cli.SignatureRepository", FakeSignatures, raising=False)
+    FakeSignatures.stored = {}
 
 
 def _run(*args: str) -> Any:
@@ -152,3 +171,29 @@ def test_input_does_not_call_model(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("falcon.agent.classification.classifier.query", forbidden, raising=False)
     result = _run("AE-1", "--email", "2", "--lookback", "1")
     assert result.exit_code == 0, result.output
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_input_reads_stored_signatures_without_model(
+    monkeypatch: pytest.MonkeyPatch, stored: bool
+) -> None:
+    """`cleaning_spec.md` mục 9: đọc `email_signatures`; không gọi model để rút thêm."""
+    body = "Cargo ready.\n\nRegards,\nPat\nZeta Freight LLC\nTel: 555-010-2233"
+    email = mail(20, sender=STRANGER_A, to=[OPS], subject="SUBJ", body=body, sent_at=at(1))
+    monkeypatch.setitem(_EXTRA, "AE-5", [email])
+    if stored:
+        ((key, _),) = pending_blocks([email], set())
+        FakeSignatures.stored = {key: SignatureFields(company="Zeta Freight LLC")}
+    calls: list[str] = []
+
+    async def extract(block: str, model: str) -> SignatureFields:
+        calls.append(block)
+        return SignatureFields()
+
+    monkeypatch.setattr("falcon.cli.extract_with_claude", extract, raising=False)
+    monkeypatch.setattr("falcon.agent.cleaning.signature_llm.extract_with_claude", extract)
+    result = _run("AE-5", "--email", "1")
+    assert result.exit_code == 0, result.output
+    assert ("| Zeta Freight LLC" in result.output) is stored
+    assert ("Tel: 555-010-2233" in result.output) is not stored
+    assert calls == []

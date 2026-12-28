@@ -205,6 +205,18 @@ def test_block_keeps_cargo_line_below_signature() -> None:
     assert len(_signature_lines(text)) == 1
 
 
+def test_block_thanks_in_the_middle_keeps_following_content() -> None:
+    """`cleaning_spec.md` mục 4.4, 7: thay khối bằng một dòng không làm mất nội dung thư."""
+    email = _maria(
+        f"Booking is confirmed.\nThanks.\nThe driver will call the warehouse.\n\n{SIGNATURE}"
+    )
+    text = build_email_blocks([email], DIRECTORY, signatures=_known(email, FIELDS))[1].text
+    for kept in ("Booking is confirmed.", "Thanks.", "The driver will call the warehouse."):
+        assert kept in text
+    assert len(_signature_lines(text)) == 1
+    assert "Tel:" not in text
+
+
 def test_block_strips_media_disclaimers_and_webmail_quote() -> None:
     """`cleaning_spec.md` mục 4.1-4.3, 6."""
     body = (
