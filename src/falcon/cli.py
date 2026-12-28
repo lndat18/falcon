@@ -8,9 +8,9 @@ import os
 import sys
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, NamedTuple, NoReturn, cast
@@ -22,7 +22,7 @@ from psycopg import Connection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
-from falcon.agent.classification.ai_groups import format_ai_report, pending_jobs, run_jobs
+from falcon.agent.classification.ai_groups import Job, format_ai_report, pending_jobs, run_jobs
 from falcon.agent.classification.distill import (
     DEFAULT_DISTILL_MODEL,
     DevError,
@@ -51,6 +51,12 @@ from falcon.agent.classification.rubric import (
     save_rubric,
     validate_rubric,
 )
+from falcon.agent.cleaning.signature_llm import (
+    ResolveSummary,
+    extract_with_claude,
+    pending_blocks,
+    resolve_signatures,
+)
 from falcon.agent.extraction.digest_store import digest_path, relabel_digests
 from falcon.agent.extraction.thread_builder import build_extraction_input
 from falcon.backend import (
@@ -69,7 +75,7 @@ from falcon.backend.ingestion.sync import FolderSyncResult, run_sync
 from falcon.backend.shipments.ai_groups import AiGroupRepository
 from falcon.backend.shipments.evaluation import EvalRow, evaluate, format_report, prediction_key
 from falcon.backend.shipments.gold import GoldRepository, GoldShipment
-from falcon.backend.shipments.models import EmailView, ShipmentDetail
+from falcon.backend.shipments.models import EmailView, ShipmentDetail, SignatureFields
 from falcon.backend.shipments.parties import (
     Channel,
     PartyDirectory,
@@ -83,6 +89,7 @@ from falcon.backend.shipments.parties_edit import (
     add_party_entry,
     entry_for,
 )
+from falcon.backend.shipments.signatures import SignatureRepository
 from falcon.backend.shipments.threads import format_thread_report, group_threads
 from falcon.backend.storage.migrate import apply_migrations, pending_migrations
 from falcon.frontend.app import create_app
@@ -104,11 +111,14 @@ classify_app = typer.Typer(
     help="Nhóm AI cho email code bỏ trống, hiện trên web.", no_args_is_help=True
 )
 app.add_typer(classify_app, name="classify")
+clean_app = typer.Typer(help="Làm sạch email.", no_args_is_help=True)
+app.add_typer(clean_app, name="clean")
 rubric_app = typer.Typer(
     help="Rubric phân loại: Opus đúc kết từ nhãn dev, Haiku áp dụng.", no_args_is_help=True
 )
 app.add_typer(rubric_app, name="rubric")
 _EPOCH = datetime.min.replace(tzinfo=UTC)
+_SIGNATURE_MODEL = "haiku"
 _LLM_PARALLEL = 4
 _CLASSIFY_INTERVAL_SECONDS = 300
 
@@ -448,6 +458,7 @@ def parties_input(
             if pending_migrations(conn):
                 _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
             detail = ShipmentRepository(conn).get_shipment_detail(code.upper())
+            signatures = _stored_signatures(conn)
         if detail is None:
             _fail(f"Không có shipment {code.upper()}.")
             return
@@ -455,7 +466,7 @@ def parties_input(
         ordered = sorted(detail.emails, key=lambda e: (e.sent_at or _EPOCH, e.id))
         if email is not None and email > len(ordered):
             _fail(f"Shipment {detail.code} chỉ có {len(ordered)} email, không có #{email}.")
-        blocks = build_email_blocks(detail.emails, directory)
+        blocks = build_email_blocks(detail.emails, directory, signatures=signatures)
         if email is not None:
             chosen = [ordered[email - 1]]
         else:
@@ -500,7 +511,8 @@ def parties_llm_eval(
                 _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
             gold, shipments = GoldRepository(conn), ShipmentRepository(conn)
             selected = _select_gold_shipments(gold, shipments, code, split)
-            jobs = _llm_eval_jobs(gold, shipments, [s.code for s in selected], limit)
+            codes = [s.code for s in selected]
+            jobs = _llm_eval_jobs(gold, shipments, codes, limit, _stored_signatures(conn))
         if not jobs:
             typer.echo("Chưa có email nào có nhãn.")
             raise typer.Exit(1)
@@ -551,7 +563,11 @@ class _LlmJob(NamedTuple):
 
 
 def _llm_eval_jobs(
-    gold: GoldRepository, shipments: ShipmentRepository, codes: list[str], limit: int
+    gold: GoldRepository,
+    shipments: ShipmentRepository,
+    codes: list[str],
+    limit: int,
+    signatures: Mapping[str, SignatureFields],
 ) -> list[_LlmJob]:
     """Mỗi email có nhãn một việc; email chung nhiều shipment chỉ tính ở mã nhỏ nhất."""
     directory = load_party_directory()
@@ -562,7 +578,7 @@ def _llm_eval_jobs(
         labels = gold.get_labels(code)
         if detail is None or not labels:
             continue
-        blocks = build_email_blocks(detail.emails, directory)
+        blocks = build_email_blocks(detail.emails, directory, signatures=signatures)
         ordered = sorted(detail.emails, key=lambda e: (e.sent_at or _EPOCH, e.id))
         for number, item in enumerate(ordered, start=1):
             if item.id not in labels or item.id in seen:
@@ -648,6 +664,7 @@ class _DevData(NamedTuple):
     shipments: list[ShipmentDetail]
     labels: dict[int, Channel]
     holdout_email_ids: frozenset[int]
+    signatures: dict[str, SignatureFields]
 
 
 def _load_dev_data() -> _DevData:
@@ -668,7 +685,9 @@ def _load_dev_data() -> _DevData:
             else:
                 dev.append(detail)
                 labels.update(gold.get_labels(listed.code))
-    return _DevData(sorted(dev, key=lambda d: d.code), labels, frozenset(holdout))
+        signatures = _stored_signatures(conn)
+    ordered = sorted(dev, key=lambda d: d.code)
+    return _DevData(ordered, labels, frozenset(holdout), signatures)
 
 
 def _read_errors_file(path: Path, from_version: str) -> list[EvalItem]:
@@ -749,7 +768,9 @@ def rubric_distill(
         )
         data = _load_dev_data()
         directory = load_party_directory()
-        dev = build_dev_set(data.shipments, data.labels, data.holdout_email_ids, directory)
+        dev = build_dev_set(
+            data.shipments, data.labels, data.holdout_email_ids, directory, data.signatures
+        )
         if not dev:
             _fail("Chưa có email dev nào có nhãn.")
         errors = _dev_errors(eval_items, data.shipments) if eval_items is not None else None
@@ -915,6 +936,7 @@ def _classify_once(
             _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
         directory = load_party_directory()  # đọc lại mỗi lượt: người duyệt có thể vừa bổ sung
         jobs = pending_jobs(conn, directory, now=datetime.now(UTC), days=days, limit=limit)
+        signatures = _job_signatures(conn, jobs)
         summary = asyncio.run(
             run_jobs(
                 jobs,
@@ -924,6 +946,7 @@ def _classify_once(
                 classify_fn=make_claude_classify_fn(rubric),
                 save=AiGroupRepository(conn).save,
                 parallel=_LLM_PARALLEL,
+                signatures=signatures,
             )
         )
     typer.echo(
@@ -931,6 +954,82 @@ def _classify_once(
         f" uncertain={summary.uncertain} error={summary.error}"
         + (" aborted (nhiều lỗi liên tiếp, sẽ thử lại lượt sau)" if summary.aborted else "")
     )
+
+
+def _stored_signatures(conn: Connection[DictRow]) -> dict[str, SignatureFields]:
+    """Mọi chữ ký đã rút: các lệnh đo và đúc kết dùng cùng input với lúc chạy thật."""
+    repository = SignatureRepository(conn)
+    return repository.get(sorted(repository.all_keys()))
+
+
+def _extract_signatures(
+    repository: SignatureRepository, pending: list[tuple[str, str]], model: str
+) -> ResolveSummary:
+    def save(key: str, fields: SignatureFields) -> None:
+        repository.save(key, fields, model)
+
+    return asyncio.run(resolve_signatures(pending, extract_with_claude, model, save))
+
+
+def _job_signatures(conn: Connection[DictRow], jobs: list[Job]) -> dict[str, SignatureFields]:
+    """Rút chữ ký còn thiếu cho email của lượt chạy; lỗi ở đây không được dừng phân nhóm."""
+    try:
+        repository = SignatureRepository(conn)
+        known = repository.all_keys()
+        pending: dict[str, str] = {}
+        for job in jobs:
+            email = next(e for e in job.emails if e.id == job.email_id)
+            only = {email.id, *(e.id for e in lookback_chain(email, job.emails, MAX_LOOKBACK))}
+            pending.update(pending_blocks(job.emails, known, only=only))
+        if pending:
+            _extract_signatures(repository, list(pending.items()), _SIGNATURE_MODEL)
+        return _stored_signatures(conn)
+    except Exception as exc:  # noqa: BLE001 - thiếu chữ ký thì input giữ nguyên khối
+        logger.warning("Không rút được chữ ký: %s", type(exc).__name__)
+        return {}
+
+
+@clean_app.command("signatures")
+def clean_signatures(
+    days: Annotated[
+        int, typer.Option("--days", min=0, help="Chỉ email gửi trong số ngày này; 0 = tất cả.")
+    ] = 14,
+    limit: Annotated[
+        int, typer.Option("--limit", min=0, help="Số khối chữ ký tối đa; 0 = không giới hạn.")
+    ] = 200,
+    model: Annotated[str, typer.Option("--model", help="Model gọi qua Claude.")] = (
+        _SIGNATURE_MODEL
+    ),
+) -> None:
+    """Rút tên, công ty, địa chỉ, điện thoại từ chữ ký của người ngoài bằng LLM.
+
+    Chỉ gửi khối chữ ký cho Claude; mỗi khối gọi một lần. Chỉ in số đếm.
+    """
+    with _friendly_errors():
+        if not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+            _fail("Thiếu CLAUDE_CODE_OAUTH_TOKEN trong .env, không gọi được Claude.")
+        since = datetime.now(UTC) - timedelta(days=days) if days else None
+        with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+            shipments, repository = ShipmentRepository(conn), SignatureRepository(conn)
+            known = repository.all_keys()
+            pending: dict[str, str] = {}
+            for listed in shipments.list_shipments():
+                detail = shipments.get_shipment_detail(listed.code)
+                if detail is None:
+                    continue
+                only = {
+                    e.id
+                    for e in detail.emails
+                    if since is None or (e.sent_at is not None and e.sent_at >= since)
+                }
+                pending.update(pending_blocks(detail.emails, known, only=only))
+                if limit and len(pending) >= limit:
+                    break
+            chosen = list(pending.items())[: limit or None]
+            summary = _extract_signatures(repository, chosen, model)
+    typer.echo(f"Chữ ký: extracted={summary.extracted} empty={summary.empty} error={summary.error}")
 
 
 @classify_app.command("report")

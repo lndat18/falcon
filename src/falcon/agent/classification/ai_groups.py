@@ -6,7 +6,7 @@ lưu với nhãn người duyệt. Báo cáo và log không chứa nội dung em
 
 import asyncio
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import NamedTuple
 
@@ -23,7 +23,7 @@ from falcon.agent.classification.email_classifier import (
 from falcon.agent.classification.rubric import Rubric
 from falcon.backend.shipments.ai_groups import AiGroup, AiGroupRepository
 from falcon.backend.shipments.gold import GoldRepository
-from falcon.backend.shipments.models import EmailView
+from falcon.backend.shipments.models import EmailView, SignatureFields
 from falcon.backend.shipments.parties import Channel, PartyDirectory, group_email
 from falcon.backend.shipments.repository import ShipmentRepository
 
@@ -101,6 +101,7 @@ async def run_jobs(
     classify_fn: ClassifyFn,
     save: Callable[[AiGroup], None],
     parallel: int = 4,
+    signatures: Mapping[str, SignatureFields] | None = None,
 ) -> RunSummary:
     """Gọi model cho từng email và lưu kết quả ngay khi có.
 
@@ -116,6 +117,7 @@ async def run_jobs(
         classify_fn: Hàm gọi model.
         save: Hàm lưu một kết quả; lỗi của nó được ném ra ngoài.
         parallel: Số email chạy cùng lúc.
+        signatures: Trường chữ ký đã rút, đưa vào input.
 
     Returns:
         Số đếm của lượt, gồm cả lỗi không được lưu.
@@ -138,6 +140,7 @@ async def run_jobs(
                     model=model,
                     classify_fn=classify_fn,
                     rubric=rubric,
+                    signatures=signatures,
                 )
             except Exception as exc:  # noqa: BLE001 - một email lỗi không được dừng cả lượt
                 errors.append(_error_group(job.email_id, exc, model, rubric))

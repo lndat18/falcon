@@ -65,6 +65,15 @@ class EmailView(BaseModel):
     reference_ids: list[str] | None = None
 
 
+class SignatureFields(BaseModel):
+    """Các trường rút từ một khối chữ ký (`cleaning_spec.md` mục 5)."""
+
+    name: str | None = None
+    company: str | None = None
+    address: str | None = None
+    phone: str | None = None
+
+
 class WeekStats(BaseModel):
     """Số liệu của một khoảng thời gian (thường là một tuần)."""
 

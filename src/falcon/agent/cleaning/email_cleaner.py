@@ -25,6 +25,17 @@ _ORIGINAL_MESSAGE = re.compile(r"^\s*-{2,}\s*Original Message\s*-{2,}\s*$", re.I
 _UNDERSCORE_RULE = re.compile(r"^\s*_{10,}\s*$")
 _ON_DATE_LINE = re.compile(r"^\s*On\s.{5,}", re.IGNORECASE)
 _WROTE_END = re.compile(r"wrote:\s*$", re.IGNORECASE)
+_WEBMAIL_SENDER = re.compile(r"^\s*Sender\s*:", re.IGNORECASE)
+_SEND_TIME = re.compile(r"^\s*Send Time\s*:", re.IGNORECASE)
+_MEDIA_REF = re.compile(r"\[(?:cid|image):[^\]]*\]", re.IGNORECASE)
+_RULER = re.compile(r"^\s*[*=\-]{4,}\s*$")
+_DISCLAIMER_START = re.compile(
+    r"has no intention to change our bank accounts"
+    r"|^\s*All services and transactions are subject to"
+    r"|\bThis e-?mail\b.*\bconfidential"
+    r"|CONFIDENTIALITY NOTICE",
+    re.IGNORECASE,
+)
 _QUOTE_PREFIX = re.compile(r"^(?:>\s*)+")
 
 
@@ -32,6 +43,32 @@ def normalize_line(line: str) -> str:
     """Chuẩn hóa một dòng để so sánh: bỏ dấu `>` trích dẫn, gộp khoảng trắng và nbsp."""
     cleaned = _QUOTE_PREFIX.sub("", line.strip())
     return " ".join(cleaned.replace("\xa0", " ").split())
+
+
+def strip_media_refs(body: str) -> str:
+    """Bỏ mã ảnh `[cid:...]`, `[image: ...]`; mã khác nhau ở mỗi email nên phải bỏ trước."""
+    lines = []
+    for line in body.splitlines():
+        cleaned = _MEDIA_REF.sub("", line)
+        lines.append(cleaned if cleaned.strip() else "")
+    return "\n".join(lines)
+
+
+def strip_disclaimers(body: str) -> str:
+    """Bỏ các đoạn khuyến cáo đã biết và dòng kẻ; đoạn kết thúc ở dòng trống hoặc dòng kẻ."""
+    kept: list[str] = []
+    skipping = False
+    for line in body.splitlines():
+        if _RULER.match(line):
+            skipping = False
+            continue
+        if not line.strip():
+            skipping = False
+        elif skipping or _DISCLAIMER_START.search(line):
+            skipping = True
+            continue
+        kept.append(line)
+    return "\n".join(kept)
 
 
 def is_header_line(line: str) -> bool:
@@ -70,6 +107,8 @@ def _starts_quoted_block(lines: list[str], index: int) -> bool:
     if _FROM_HEADER.match(line):
         # Phải kèm Sent/To/Subject, tránh cắt nhầm chữ "From:" nằm trong nội dung thư.
         return any(_HEADER_FIELD.match(nxt) for nxt in following)
+    if _WEBMAIL_SENDER.match(line):
+        return any(_SEND_TIME.match(nxt) for nxt in following)
     if _ON_DATE_LINE.match(line):
         # Gmail có thể xuống dòng giữa "On <ngày> <tên>" và "wrote:".
         return bool(_WROTE_END.search(line)) or bool(following and _WROTE_END.search(following[0]))
