@@ -4,7 +4,7 @@ Bảng câu hỏi pickup (mục A–J, loại khách, hướng dẫn SED) giốn
 không cần đưa nguyên văn cho agent. Chỉ cần biết "đã hỏi những mục này".
 """
 
-from falcon.agent.extraction.email_cleaner import normalize_line
+from falcon.agent.cleaning.email_cleaner import normalize_line
 from falcon.agent.templates import fixed_lines
 
 MIN_TEMPLATE_COVERAGE = 0.8

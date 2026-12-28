@@ -2,7 +2,7 @@
 
 import pytest
 
-from falcon.agent.extraction.email_cleaner import (
+from falcon.agent.cleaning.email_cleaner import (
     find_repeated_lines,
     normalize_line,
     split_reply,
@@ -57,7 +57,7 @@ def test_strip_trailing_repeats_can_empty_body() -> None:
 
 
 def test_is_header_line() -> None:
-    from falcon.agent.extraction.email_cleaner import is_header_line
+    from falcon.agent.cleaning.email_cleaner import is_header_line
 
     assert is_header_line("> Subject: Re: AE-1")
     assert is_header_line("CC: SERAPHINE VN; lm03")

@@ -1,6 +1,6 @@
 """Test thu gọn mẫu pickup request."""
 
-from falcon.agent.extraction.known_templates import PICKUP_REQUEST_MARKER, collapse_pickup_request
+from falcon.agent.cleaning.known_templates import PICKUP_REQUEST_MARKER, collapse_pickup_request
 from falcon.agent.templates import render_pickup_request
 
 

@@ -11,7 +11,7 @@ from falcon.agent.classification.email_input import (
     build_email_blocks,
     render_prompt,
 )
-from falcon.agent.extraction.known_templates import PICKUP_REQUEST_MARKER
+from falcon.agent.cleaning.known_templates import PICKUP_REQUEST_MARKER
 from falcon.backend.shipments.models import EmailView
 
 from .classification_v3_data import DIRECTORY, KEN, MARIA, OPS, STRANGER, at, mail

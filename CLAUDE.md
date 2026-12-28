@@ -65,7 +65,7 @@ Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature
 - Sync IMAP → PostgreSQL mọi mail; web xem theo shipment, trang Unassigned, đánh dấu đã đọc. Hai trang danh sách gom theo tuần (thứ Hai–Chủ nhật), trang Shipments có số tuần này cạnh tuần trước, trang Unassigned lọc theo loại đoán từ subject (`frontend/weekly_spec.md`).
 - Gán nhóm từng email bằng code (`group_email` + `config/parties.toml`), hiện ở tab trên web. Đọc thân thư thô (6 dòng đầu, để tìm lời chào), không dùng LLM.
 - Nhãn chuẩn và đo (bước 2, `backend/shipments/classification_eval_spec.md`): user chọn nhóm đúng từng email trên trang shipment (lưu trong PostgreSQL, bảng `email_gold_labels`, `gold_shipments`), nút "Đúng hết", nút "Giữ riêng" (hold-out), nút "Lệch (N)" lọc và tô các email có nhãn khác nhóm code, ô tìm email (từ khóa hoặc `#n`; `#n` là số thứ tự dùng chung với báo cáo eval); `falcon parties eval [CODE] [--split all|dev|holdout]` in độ phủ, độ đúng, ma trận nhầm, email sai.
-- Làm sạch email cho input trích xuất (`agent/extraction/`).
+- Làm sạch email (`agent/cleaning/`), dùng chung cho phân nhóm và input trích xuất (`agent/extraction/`).
 - Bổ sung bảng tra khi duyệt (`backend/shipments/parties_edit_spec.md`): chọn "Nhóm đúng" cho email có đúng một khóa lạ (domain, hoặc địa chỉ nếu domain công cộng) thì web tự ghi vào `config/parties.toml` (giữ comment, `tomlkit`, ghi nguyên tử, kèm comment ngày + mã shipment) và hiện "Hoàn tác"; từ hai khóa lạ hoặc nhóm `internal` thì hỏi từng khóa; shipment giữ riêng bị chặn và ẩn nút thêm. Container `web` ghi được `config/` (chạy với uid của host, `FALCON_UID`), `sync` chỉ đọc. Đổi code thì `./run.sh build` (`up` không build lại image). Số đo `parties eval` trên shipment dev lạc quan sau khi thêm; số đáng tin là hold-out.
 - Phân nhóm bằng LLM (`agent/classification/classification_spec_v3.md`): header + thân mới + chữ ký một dòng, đọc lùi tối đa 3 email. `falcon parties input CODE` in input cho LLM; `falcon parties llm-eval [--split] [--model] [--rubric vNNN]` đo trên nhãn chuẩn, kết quả ghi `DATA_DIR/llm_eval/`.
 - Rubric cho Haiku (bước 6, `agent/classification/rubric_spec.md`): `falcon rubric distill [--from vNNN --errors FILE]` để Opus đúc kết nhãn dev thành `DATA_DIR/rubrics/classification/vNNN.md` + `vNNN.domains.json` (code kiểm tra khuôn luật, độ dài, không tên/domain khách); `falcon rubric check vNNN`; `falcon rubric domains vNNN` (user duyệt từng đề xuất domain rồi ghi bảng tra). Bản đang dùng: v002 (v001 sửa tay theo user: subject có `ON HAND`/`ONHAND` là giấy kho xác nhận hàng đã tới → `warehouse`, trừ email toàn Baylink), 10 luật.
@@ -102,7 +102,8 @@ src/falcon/
     shipments/        # truy vấn đọc; parties.py (bảng tra nhóm), parties_edit.py (thêm/xóa mục bảng tra), threads.py (ghép chuỗi reply), gold.py + evaluation.py (nhãn chuẩn, đo), ai_groups.py (đọc/ghi nhóm AI)
   frontend/           # web UI xem mail, tab theo nhóm (mỗi email một nhóm, xếp theo ngày)
   agent/
-    extraction/       # làm sạch email, chữ ký, digest (threading_spec.md)
+    cleaning/         # làm sạch thân email, chữ ký, mẫu thư cố định (dùng chung)
+    extraction/       # input và digest cho trích xuất (threading_spec.md)
     classification/   # phân nhóm bằng LLM (classification_spec_v3.md); rubric.py + distill.py: rubric cho Haiku (rubric_spec.md); ai_groups.py: nhóm AI cho web
     templates/        # mẫu pickup request
 ```

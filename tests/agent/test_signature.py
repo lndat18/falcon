@@ -1,6 +1,6 @@
 """Test rút gọn chữ ký."""
 
-from falcon.agent.extraction.signature import (
+from falcon.agent.cleaning.signature import (
     extract_signature,
     format_signature,
     is_internal,
