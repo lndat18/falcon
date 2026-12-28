@@ -56,7 +56,7 @@ Quy tắc (mỗi email đúng **một** nhóm):
 - **Nguồn trích xuất**: model chỉ thấy/trả số email (`#7`); khi lưu, code đổi sang `email_id` trong DB.
 - **Gặp vấn đề kỹ thuật cản goal thì sửa** (ví dụ mount `parties.toml` đang `:ro` trong `docker-compose.yml`).
 
-## Trạng thái hiện tại (2026-12-21)
+## Trạng thái hiện tại (2026-12-28)
 
 Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature thì viết lại (xem "Cập nhật tiến độ" trong `.claude/project.md`).
 
@@ -64,18 +64,20 @@ Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature
 
 - Sync IMAP → PostgreSQL mọi mail; web xem theo shipment, trang Unassigned, đánh dấu đã đọc.
 - Gán nhóm từng email bằng code (`group_email` + `config/parties.toml`), hiện ở tab trên web. Đọc thân thư thô (6 dòng đầu, để tìm lời chào), không dùng LLM.
-- Nhãn chuẩn và đo (bước 2, `backend/shipments/classification_eval_spec.md`): user chọn nhóm đúng từng email trên trang shipment (lưu trong PostgreSQL, bảng `email_gold_labels`, `gold_shipments`), nút "Đúng hết", nút "Giữ riêng" (hold-out), nút "Lệch (N)" lọc và tô các email có nhãn khác nhóm code; `falcon parties eval [CODE] [--split all|dev|holdout]` in độ phủ, độ đúng, ma trận nhầm, email sai.
+- Nhãn chuẩn và đo (bước 2, `backend/shipments/classification_eval_spec.md`): user chọn nhóm đúng từng email trên trang shipment (lưu trong PostgreSQL, bảng `email_gold_labels`, `gold_shipments`), nút "Đúng hết", nút "Giữ riêng" (hold-out), nút "Lệch (N)" lọc và tô các email có nhãn khác nhóm code, ô tìm email (từ khóa hoặc `#n`; `#n` là số thứ tự dùng chung với báo cáo eval); `falcon parties eval [CODE] [--split all|dev|holdout]` in độ phủ, độ đúng, ma trận nhầm, email sai.
 - Làm sạch email cho input trích xuất (`agent/extraction/`).
-- Bổ sung bảng tra khi duyệt (`backend/shipments/parties_edit_spec.md`): chọn "Nhóm đúng" cho email có đúng một khóa lạ (domain, hoặc địa chỉ nếu domain công cộng) thì web tự ghi vào `config/parties.toml` (giữ comment, `tomlkit`, ghi nguyên tử, kèm comment ngày + mã shipment) và hiện "Hoàn tác"; từ hai khóa lạ hoặc nhóm `internal` thì hỏi từng khóa; shipment giữ riêng bị chặn. Container `web` ghi được `config/` (chạy với uid của host, `FALCON_UID`), `sync` chỉ đọc. Đổi code thì `./run.sh build` (`up` không build lại image). Số đo `parties eval` trên shipment dev lạc quan sau khi thêm; số đáng tin là hold-out.
+- Bổ sung bảng tra khi duyệt (`backend/shipments/parties_edit_spec.md`): chọn "Nhóm đúng" cho email có đúng một khóa lạ (domain, hoặc địa chỉ nếu domain công cộng) thì web tự ghi vào `config/parties.toml` (giữ comment, `tomlkit`, ghi nguyên tử, kèm comment ngày + mã shipment) và hiện "Hoàn tác"; từ hai khóa lạ hoặc nhóm `internal` thì hỏi từng khóa; shipment giữ riêng bị chặn và ẩn nút thêm. Container `web` ghi được `config/` (chạy với uid của host, `FALCON_UID`), `sync` chỉ đọc. Đổi code thì `./run.sh build` (`up` không build lại image). Số đo `parties eval` trên shipment dev lạc quan sau khi thêm; số đáng tin là hold-out.
+- Phân nhóm bằng LLM (`agent/classification/classification_spec_v3.md`): header + thân mới + chữ ký một dòng, đọc lùi tối đa 3 email. `falcon parties input CODE` in input cho LLM; `falcon parties llm-eval [--split] [--model] [--rubric vNNN]` đo trên nhãn chuẩn, kết quả ghi `DATA_DIR/llm_eval/`.
+- Rubric cho Haiku (bước 6, `agent/classification/rubric_spec.md`): `falcon rubric distill [--from vNNN --errors FILE]` để Opus đúc kết nhãn dev thành `DATA_DIR/rubrics/classification/vNNN.md` + `vNNN.domains.json` (code kiểm tra khuôn luật, độ dài, không tên/domain khách); `falcon rubric check vNNN`; `falcon rubric domains vNNN` (user duyệt từng đề xuất domain rồi ghi bảng tra). Bản đang dùng: v001, 10 luật.
+- Số đo trên giữ riêng (3 shipment, 68 email): code đúng 46/46 email gán được (phủ 67,6%); Haiku + v001 đúng 64/66 = 97,0% (phủ 97,1%), đạt ngưỡng 95%; code trước rồi Haiku cho `unknown`/`conflict` đúng 68/68. Bộ đo còn nhỏ, nên thêm shipment giữ riêng mới trước khi đổi rubric hay bảng tra.
 
 **Đang làm và việc kế tiếp** (số bước theo bảng "Mục tiêu dự án")
 
-- Bước 2, việc tiếp: user duyệt 5–10 shipment, chạy `falcon parties eval` lấy số đầu tiên. Đo trước khi có nhãn (2026-12-21): code gán `unknown` cho 83,7% email vì bảng tra mới có 8 domain/1 địa chỉ; 50 domain lạ phổ biến nhất phủ 82% lần xuất hiện, nên bổ sung bảng tra là việc lợi nhất.
+- Bước 2, việc tiếp: email người ngoài gửi mà có từ hai nhóm bên ngoài thì dùng email trước (tối đa 3) để chọn giữa các nhóm đó. Đã đo thử, chưa có spec; lấy thẳng nhóm của email trước thì sai nhiều hơn.
 - Bước 3: chưa có spec (sẽ thay phần ghi file của `parties_edit.py` bằng bản ghi vào PostgreSQL).
-- Bước 4–5: spec `agent/classification/classification_spec_v3.md` (LLM phân loại từng email, header + thân mới + chữ ký một dòng, đọc lùi tối đa 3 email). Đã có code: `falcon parties input CODE` (in input cho LLM) và `falcon parties llm-eval` (đo trên gold, kết quả ghi `DATA_DIR/llm_eval/`). Chưa có số đo từ model thật; việc kế tiếp là chạy `llm-eval` và đọc kết quả. Duyệt email `uncertain` trên web: chưa có spec.
-- Bước 6: spec `agent/classification/rubric_spec.md` (Opus đúc kết rubric từ nhãn dev, Haiku đọc rubric trong system prompt). Đã có code: `falcon rubric distill [--from vNNN --errors FILE]` (ghi `DATA_DIR/rubrics/classification/vNNN.md` + `vNNN.domains.json`, code kiểm tra khuôn luật, độ dài, không tên/domain khách), `falcon rubric check vNNN`, `falcon rubric domains vNNN` (user duyệt từng đề xuất domain rồi ghi bảng tra), `falcon parties llm-eval --rubric vNNN` (thêm độ đúng theo luật). Chưa có rubric nào và chưa có số đo; việc kế tiếp: user gán nhãn 10 shipment của spec (bấm "Giữ riêng" 3 shipment trước), chạy `rubric distill` ra v001, rồi đo bốn lần A–D trên giữ riêng.
+- Bước 4–5, việc tiếp: chưa nối LLM vào web. Cần spec cho luồng code trước, Haiku + rubric cho `unknown`/`conflict`, user duyệt email `uncertain` trên web.
 
-Chưa làm: bước 7–9.
+Chưa làm: bước 7–9. Bước 7 (trích xuất) là việc lớn kế tiếp.
 
 ## Đặt tên branch
 

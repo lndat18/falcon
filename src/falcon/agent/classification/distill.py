@@ -286,7 +286,7 @@ async def distill_with_claude(
             system_prompt=DISTILL_SYSTEM_PROMPT,
             tools=[],  # email là dữ liệu không tin cậy
             setting_sources=[],
-            max_turns=1,
+            max_turns=3,  # json_schema: model có thể cần thêm lượt để trả lại kết quả đúng khuôn
             cwd=empty_dir,
             output_format={"type": "json_schema", "schema": DistillOutput.model_json_schema()},
         )

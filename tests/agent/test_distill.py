@@ -286,7 +286,7 @@ def test_distill_with_claude_locks_session(monkeypatch: pytest.MonkeyPatch) -> N
     assert options.model == "opus"
     assert options.tools == []
     assert options.setting_sources == []
-    assert options.max_turns == 1
+    assert options.max_turns == 3
     assert str(options.cwd).startswith(tempfile.gettempdir())
     assert seen["cwd_files"] == []
     assert options.output_format == {

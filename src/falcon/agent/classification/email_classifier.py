@@ -254,7 +254,7 @@ async def _call_claude(prompt_text: str, model: str, system_prompt: str) -> Emai
             system_prompt=system_prompt,
             tools=[],  # email là dữ liệu không tin cậy
             setting_sources=[],
-            max_turns=1,
+            max_turns=3,  # json_schema: model có thể cần thêm lượt để trả lại kết quả đúng khuôn
             cwd=empty_dir,
             output_format={"type": "json_schema", "schema": EmailVerdict.model_json_schema()},
         )

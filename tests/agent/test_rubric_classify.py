@@ -150,4 +150,4 @@ def test_claude_classify_fn_uses_system_prompt_and_locks_session(
     assert options.model == "haiku"
     assert options.tools == []
     assert options.setting_sources == []
-    assert options.max_turns == 1
+    assert options.max_turns == 3

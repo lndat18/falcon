@@ -219,7 +219,8 @@ cả shipment). `None` thì hàm tự dựng.
 ## 6. Prompt hệ thống
 
 `SYSTEM_PROMPT`, `PROMPT_VERSION = "v3.0"` (cùng cơ chế gọi model và khóa như `classifier.py` v1:
-`tools=[]`, `setting_sources=[]`, `max_turns=1`, `cwd` tạm rỗng, `output_format` json_schema). Nội dung:
+`tools=[]`, `setting_sources=[]`, `max_turns=3`, `cwd` tạm rỗng, `output_format` json_schema; 2026-12-25 nâng từ 1 lên 3 vì
+Haiku có lúc cần thêm lượt để trả lại kết quả đúng schema, `max_turns=1` làm `llm-eval` dừng giữa chừng). Nội dung:
 
 - Bối cảnh Baylink; định nghĩa 6 nhóm đúng như `CLAUDE.md` mục "6 nhóm".
 - **Nhóm = vai trò của người nhận/người gửi bên ngoài trong email này**, không phải loại công ty. Ví

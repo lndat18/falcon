@@ -220,7 +220,7 @@ Hành vi:
 6. `distill_fn` lỗi thì ném lỗi; thông điệp không chứa nội dung email.
 
 `distill_with_claude` là `distill_fn` thật, khóa phiên như `classify_with_claude`: `tools=[]`,
-`setting_sources=[]`, `max_turns=1`, `cwd` tạm rỗng, `output_format` json_schema của `DistillOutput`.
+`setting_sources=[]`, `max_turns=3` (như spec v3 mục 6), `cwd` tạm rỗng, `output_format` json_schema của `DistillOutput`.
 Mặc định model `opus`.
 
 Cỡ input: 175 email dev ≈ 57k token (spike 001), vừa một lần gọi.
@@ -391,3 +391,23 @@ không tốn token, user duyệt). Dấu hiệu chung đi vào rubric (không t�
 **Spike 001 (input-size), VALIDATED.** `build_email_blocks` trên 7 shipment dev: 175 email, 227.712
 ký tự, ~57k token, khối lớn nhất 4.269 ký tự. Giữ riêng: 68 email, ~22k token. Một lần gọi Opus là
 đủ; không cần chia lô. Sắc thái: số email tăng theo sync, chỉ email có nhãn mới vào input.
+
+**2026-12-25, số đo A–D trên giữ riêng (3 shipment, 68 email).** Rubric v001: Opus đọc 334 email dev
+(10 shipment không giữ riêng, gồm 7 shipment của spec và 3 shipment duyệt trước), 10 luật.
+
+| Lần | Cách | Gán được | Đúng trên đã gán |
+| --- | --- | --- | --- |
+| A | code (bảng tra + điểm) | 46/68 = 67,6% | 46/46 = 100% |
+| B | Haiku, không rubric | 61/68 = 89,7% | 58/61 = 95,1% |
+| C | Opus, không rubric | 68/68 = 100% | 67/68 = 98,5% |
+| D | Haiku + rubric v001 | 66/68 = 97,1% | 64/66 = 97,0% |
+| A+D | code trước, Haiku + v001 cho unknown/conflict | 68/68 | 68/68 |
+
+- Dev (tập Opus học, lạc quan): Haiku + v001 gán 330/334, đúng 330/330.
+- Hai lỗi của D (AE-49288 #9, #12: kho bị gán trucker) đều thuộc email code đã gán đúng nhờ bảng tra.
+- Vòng v002 bỏ qua: v001 không sai email dev nào, chỉ 4 `uncertain`, không có lỗi để Opus sửa.
+- Hai sửa khi chạy thật: bộ lọc tên khách bắt nhầm chữ chung trong tên hiển thị ("email", "from",
+  "shipping", tên nước), đã thêm vào danh sách bỏ qua; `max_turns` 1 → 3 (mục 5, spec v3 mục 6).
+- Số liệu: `DATA_DIR/llm_eval/20261225T082212Z.json` (dev), `20261225T082352Z.json` (giữ riêng).
+- Sắc thái: 68 email chỉ từ 3 shipment, mỗi lần đo chạy một lượt; chênh lệch 1–2 email giữa các lần
+  chưa đủ để kết luận. Tập giữ riêng không có email nhãn `trucker`.
