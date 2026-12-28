@@ -148,10 +148,10 @@ def signature_text(from_name: str, from_addr: str, fields: SignatureFields | Non
         fields: Trường đã rút, `None` nếu chưa có.
 
     Returns:
-        Chuỗi rỗng khi chưa rút được công ty, địa chỉ hay điện thoại.
+        Chuỗi rỗng khi chưa rút được trường nào.
 
     """
-    if fields is None or not any((fields.company, fields.address, fields.phone)):
+    if fields is None or not any(fields.model_dump().values()):
         return ""
     name = fields.name
     if not name:

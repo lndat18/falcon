@@ -35,6 +35,8 @@ _DISCLAIMER_START = re.compile(
     r"has no intention to change our bank accounts"
     r"|^[*\s]*All services and transactions are subject to"
     r"|^[*\s]*The information contained in this e-?mail\b"
+    r"|^[*\s]*Any shipments destined to the following countries\b"
+    r"|^\s*Member of\b.*\bNetworks?\b"
     r"|\bHas anyone from\b.{1,60}?\bimpressed you\b"
     r"|\bThis e-?mail\b.*\bconfidential"
     r"|CONFIDENTIALITY NOTICE"
