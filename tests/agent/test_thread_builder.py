@@ -47,19 +47,22 @@ def _signatures(emails: list[EmailView], fields: SignatureFields) -> dict[str, S
 ACME = SignatureFields(company="Acme Group", phone="312-555-0101")
 
 
-def test_signature_replaced_by_compact_line_in_every_email() -> None:
+ACME_TEXT = "Laura Bennett\nEmail: laura@acme.example\nAcme Group\nTel: 312-555-0101"
+
+
+def test_signature_replaced_by_compact_lines_in_every_email() -> None:
     emails = [_email(i, f"nội dung {i}\n\n{SIGNATURE}", 8 + i) for i in range(1, 5)]
     result = build_extraction_input(
         ShipmentDetail(code="AE-1", emails=emails), signatures=_signatures(emails, ACME)
     )
     for number, email in enumerate(result.emails, start=1):
         assert email.body == f"nội dung {number}"
-        assert email.signature == "Laura Bennett | Acme Group | 312-555-0101"
-    assert "-- Laura Bennett | Acme Group | 312-555-0101" in result.render()
+        assert email.signature == ACME_TEXT
+    assert result.render().count(f"\n--\n{ACME_TEXT}") == 4
 
 
 def test_signature_block_stays_in_body_without_fields() -> None:
-    """`cleaning_spec.md` mục 9: không có dòng chữ ký thì khối nằm lại cuối thân."""
+    """`cleaning_spec.md` mục 9: không có chữ ký rút gọn thì khối nằm lại cuối thân."""
     body = f"652 lbs\n\nRegards,\n{SIGNATURE}"
     result = build_extraction_input(ShipmentDetail(code="AE-1", emails=[_email(1, body, 9)]))
     (email,) = result.emails
@@ -67,18 +70,44 @@ def test_signature_block_stays_in_body_without_fields() -> None:
     assert email.body.startswith("652 lbs")
     for line in ("Regards,", "Tel: 312-555-0101", "Acme Group"):
         assert line in email.body
-    assert "\n-- " not in result.render()
+    assert "--" not in result.render().splitlines()
 
 
-def test_internal_sender_signature_is_name_only() -> None:
-    signature = (
-        "Regards,\nAnn\nBAYLINK SHIPPING INC.\n1 SAMPLE AVE, SUITE 100\n"
-        "SPRINGFIELD, NY 10000 USA\nTel: 1-212-555-0100"
+BAYLINK_SIGNATURE = (
+    "Regards,\nAnn\nBAYLINK SHIPPING INC.\n1 SAMPLE AVE, SUITE 100\n"
+    "SPRINGFIELD, NY 10000 USA\nTel: 1-212-555-0100"
+)
+
+
+def test_internal_sender_signature_same_format() -> None:
+    """`cleaning_spec.md` mục 1, 9: nhân viên Baylink cùng định dạng."""
+    email = _email(1, f"nội dung\n\n{BAYLINK_SIGNATURE}", 9, sender="ann@baylinkusa.com")
+    fields = SignatureFields(
+        company="BAYLINK SHIPPING INC.",
+        address="1 SAMPLE AVE, SUITE 100\nSPRINGFIELD, NY 10000 USA",
+        phone="1-212-555-0100",
     )
-    email = _email(1, f"nội dung\n\n{signature}", 9, sender="ann@baylinkusa.com")
-    result = build_extraction_input(ShipmentDetail(code="AE-1", emails=[email]))
-    assert result.emails[0].signature == "Ann"
+    result = build_extraction_input(
+        ShipmentDetail(code="AE-1", emails=[email]), signatures=_signatures([email], fields)
+    )
+    compact = (
+        "Ann\nEmail: ann@baylinkusa.com\nBAYLINK SHIPPING INC.\n"
+        "1 SAMPLE AVE, SUITE 100 SPRINGFIELD, NY 10000 USA\nTel: 1-212-555-0100"
+    )
+    assert result.emails[0].signature == compact
     assert result.emails[0].body == "nội dung"
+    text = result.render()
+    assert f"\n--\n{compact}" in text
+    assert "Regards," not in text
+
+
+def test_internal_sender_keeps_signature_block_without_fields() -> None:
+    """`cleaning_spec.md` mục 5, 9."""
+    email = _email(1, f"nội dung\n\n{BAYLINK_SIGNATURE}", 9, sender="ann@baylinkusa.com")
+    result = build_extraction_input(ShipmentDetail(code="AE-1", emails=[email]))
+    assert result.emails[0].signature == ""
+    for line in BAYLINK_SIGNATURE.splitlines():
+        assert line in result.emails[0].body
 
 
 def test_media_refs_and_disclaimers_removed() -> None:

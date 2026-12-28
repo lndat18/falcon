@@ -33,13 +33,21 @@ def test_pending_blocks_external_block_with_key_mục_9() -> None:
     assert "Cargo is ready." not in block
 
 
-def test_pending_blocks_skips_internal_senders_mục_5() -> None:
+def test_pending_blocks_includes_baylink_senders_mục_5() -> None:
     gmail = "staff@gmail.example"
     emails = [
         mail(1, sender=OPS, body=f"Booked.\n\n{SIGNATURE}"),
         mail(2, sender=gmail, body=f"Booked.\n\n{SIGNATURE}"),
     ]
-    assert pending_blocks(emails, set(), frozenset({gmail})) == []
+    pending = pending_blocks(emails, set())
+    assert len(pending) == 2
+    for sender, (key, block) in zip((OPS, gmail), pending, strict=True):
+        assert key == block_key(sender, block)
+        assert "Zeta Freight LLC" in block
+
+
+def test_pending_blocks_has_no_internal_addresses_param_mục_9() -> None:
+    assert list(inspect.signature(pending_blocks).parameters) == ["emails", "known", "only"]
 
 
 def test_pending_blocks_without_signature_is_empty_mục_9() -> None:

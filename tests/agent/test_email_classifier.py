@@ -262,5 +262,5 @@ def test_signatures_reach_the_prompt() -> None:
         emails=emails,
         signatures={key: SignatureFields(company="Zeta Freight LLC")},
     )
-    assert "| Zeta Freight LLC" in script.prompts[0]
+    assert f"\n--\nMaria\nEmail: {MARIA}\nZeta Freight LLC" in script.prompts[0]
     assert "Tel: 555-010-2233" not in script.prompts[0]

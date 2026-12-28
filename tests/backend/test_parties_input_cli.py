@@ -194,6 +194,6 @@ def test_input_reads_stored_signatures_without_model(
     monkeypatch.setattr("falcon.agent.cleaning.signature_llm.extract_with_claude", extract)
     result = _run("AE-5", "--email", "1")
     assert result.exit_code == 0, result.output
-    assert ("| Zeta Freight LLC" in result.output) is stored
-    assert ("Tel: 555-010-2233" in result.output) is not stored
+    assert (f"Email: {STRANGER_A}\nZeta Freight LLC" in result.output) is stored
+    assert ("Regards," in result.output) is not stored
     assert calls == []

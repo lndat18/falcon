@@ -1,4 +1,4 @@
-"""Test tách khối chữ ký, khóa khối, kiểm tra trường và dòng chữ ký (`cleaning_spec.md`).
+"""Test tách khối chữ ký, khóa khối, kiểm tra trường và chữ ký rút gọn (`cleaning_spec.md`).
 
 Dữ liệu bịa hoàn toàn.
 """
@@ -8,7 +8,7 @@ import pytest
 from falcon.agent.cleaning.signature import (
     block_key,
     is_internal,
-    signature_line,
+    signature_text,
     split_signature,
     verify_fields,
 )
@@ -206,7 +206,13 @@ def test_verify_fields_keeps_nulls_mục_5() -> None:
     assert verify_fields(SignatureFields(), BLOCK) == SignatureFields()
 
 
-# --- signature_line (mục 1, 9) ---
+def test_verify_fields_keeps_notes_in_parentheses_mục_5() -> None:
+    block = "Regards,\nSam Rivers (Mr)\nTel: 1-212-555-0100 (Office direct phone)"
+    fields = SignatureFields(name="Sam Rivers (Mr)", phone="1-212-555-0100 (Office direct phone)")
+    assert verify_fields(fields, block) == fields
+
+
+# --- signature_text (mục 1, 9) ---
 
 FULL = SignatureFields(
     name="M. Lopez",
@@ -216,47 +222,87 @@ FULL = SignatureFields(
 )
 
 
-def test_signature_line_external_format_and_header_name_mục_9() -> None:
-    line = signature_line("Maria Lopez", MARIA, FULL, internal=False)
-    assert line == (
-        "Maria Lopez | Zeta Freight LLC | 12 Sample Road, Springfield, IL 60000 | 555-010-2233"
+def test_signature_text_one_field_per_line_in_order_mục_1() -> None:
+    assert signature_text("Maria Lopez", MARIA, FULL) == (
+        "M. Lopez\n"
+        f"Email: {MARIA}\n"
+        "Zeta Freight LLC\n"
+        "12 Sample Road, Springfield, IL 60000\n"
+        "Tel: 555-010-2233"
     )
 
 
-def test_signature_line_skips_empty_parts_mục_9() -> None:
-    fields = SignatureFields(phone="555-010-2233")
-    assert signature_line("Maria Lopez", MARIA, fields, internal=False) == (
-        "Maria Lopez | 555-010-2233"
+def test_signature_text_baylink_staff_same_format_mục_1() -> None:
+    """Không còn tham số `internal`: nhân viên Baylink cùng định dạng, giữ ghi chú trong ngoặc."""
+    fields = SignatureFields(
+        name="Sam Rivers (Mr)",
+        company="BAYLINK SHIPPING INC.",
+        address="SPRINGFIELD, NY 10000 USA",
+        phone="1-212-555-0100 (Office direct phone)",
+    )
+    assert signature_text("Sam", "sr01@baylinkusa.com", fields) == (
+        "Sam Rivers (Mr)\n"
+        "Email: sr01@baylinkusa.com\n"
+        "BAYLINK SHIPPING INC.\n"
+        "SPRINGFIELD, NY 10000 USA\n"
+        "Tel: 1-212-555-0100 (Office direct phone)"
     )
 
 
-@pytest.mark.parametrize("fields", [None, FULL])
-def test_signature_line_internal_is_name_only_mục_1(fields: SignatureFields | None) -> None:
-    line = signature_line("Ann Smith", "ann@baylinkusa.com", fields, internal=True)
-    assert line == "Ann Smith"
+@pytest.mark.parametrize(
+    ("field", "value", "line"),
+    [
+        ("company", "Zeta Freight LLC", "Zeta Freight LLC"),
+        ("address", "12 Sample Road", "12 Sample Road"),
+        ("phone", "555-010-2233", "Tel: 555-010-2233"),
+    ],
+)
+def test_signature_text_skips_empty_lines_mục_9(field: str, value: str, line: str) -> None:
+    fields = SignatureFields.model_validate({field: value})
+    assert signature_text("Maria Lopez", MARIA, fields) == f"Maria Lopez\nEmail: {MARIA}\n{line}"
 
 
-@pytest.mark.parametrize("header", ["", MARIA])
-def test_signature_line_name_from_fields_when_header_has_none_mục_9(header: str) -> None:
-    line = signature_line(header, MARIA, FULL, internal=False)
-    assert line.split(" | ")[0] == "M. Lopez"
+def test_signature_text_collapses_whitespace_inside_a_field_mục_9() -> None:
+    fields = SignatureFields(
+        name="Maria   Lopez",
+        company="Zeta  Freight\nLLC",
+        address="12 Sample Road,\n  Springfield,\tIL 60000",
+        phone="555-010-2233\n(Direct)",
+    )
+    assert signature_text("", MARIA, fields).split("\n") == [
+        "Maria Lopez",
+        f"Email: {MARIA}",
+        "Zeta Freight LLC",
+        "12 Sample Road, Springfield, IL 60000",
+        "Tel: 555-010-2233 (Direct)",
+    ]
 
 
-def test_signature_line_name_built_from_address_mục_9() -> None:
+@pytest.mark.parametrize("header", ["", MARIA, "Maria Lopez"])
+def test_signature_text_name_from_fields_first_mục_9(header: str) -> None:
+    assert signature_text(header, MARIA, FULL).split("\n")[0] == "M. Lopez"
+
+
+def test_signature_text_name_from_header_when_fields_have_none_mục_9() -> None:
     fields = SignatureFields(company="Zeta Freight LLC")
-    line = signature_line("", "maria.lopez@zeta.example", fields, internal=False)
-    name, company = line.split(" | ")
+    assert signature_text("Maria Lopez", MARIA, fields).split("\n")[0] == "Maria Lopez"
+
+
+@pytest.mark.parametrize("header", ["", "maria.lopez@zeta.example"])
+def test_signature_text_name_built_from_address_mục_9(header: str) -> None:
+    fields = SignatureFields(company="Zeta Freight LLC")
+    name, email, company = signature_text(header, "maria.lopez@zeta.example", fields).split("\n")
     assert name.casefold() == "maria lopez"
+    assert email == "Email: maria.lopez@zeta.example"
     assert company == "Zeta Freight LLC"
-    internal = signature_line("", "ann.smith@baylinkusa.com", None, internal=True)
-    assert internal.casefold() == "ann smith"
 
 
+@pytest.mark.parametrize("sender", [MARIA, "ann@baylinkusa.com"])
 @pytest.mark.parametrize("fields", [None, SignatureFields(), SignatureFields(name="Maria Lopez")])
-def test_signature_line_external_without_fields_is_empty_mục_9(
-    fields: SignatureFields | None,
+def test_signature_text_without_fields_is_empty_mục_9(
+    sender: str, fields: SignatureFields | None
 ) -> None:
-    assert signature_line("Maria Lopez", MARIA, fields, internal=False) == ""
+    assert signature_text("Maria Lopez", sender, fields) == ""
 
 
 # --- khối quá dài (mục 4.4) ---

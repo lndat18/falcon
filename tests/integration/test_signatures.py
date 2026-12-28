@@ -182,20 +182,25 @@ def test_clean_signatures_extracts_saves_once_and_prints_counts(
 ) -> None:
     _add(conn, "Zeta Freight LLC")
     _add(conn, "Zeta Freight LLC")  # cùng khối: chỉ gọi một lần
-    _add(conn, "Internal Team LLC", sender=OPS)
+    _add(conn, "Internal Team LLC", sender=OPS)  # người Baylink cũng rút
     output = _clean()
-    assert [m for _, m in model.calls] == ["haiku"]
-    assert "Zeta Freight LLC" in model.calls[0][0]
-    assert (_counted(output, "extracted"), _counted(output, "empty")) == (1, 0)
+    assert [m for _, m in model.calls] == ["haiku", "haiku"]
+    blocks = "\n".join(block for block, _ in model.calls)
+    assert "Zeta Freight LLC" in blocks
+    assert "Internal Team LLC" in blocks
+    assert (_counted(output, "extracted"), _counted(output, "empty")) == (2, 0)
     assert _counted(output, "error") == 0
     assert "Zeta" not in output
     assert "MAILBODY" not in output
     repo = SignatureRepository(conn)
     stored = repo.get(sorted(repo.all_keys()))
-    assert [f.company for f in stored.values()] == ["Zeta Freight LLC"]
+    assert sorted(f.company or "" for f in stored.values()) == [
+        "Internal Team LLC",
+        "Zeta Freight LLC",
+    ]
 
     again = _clean()
-    assert len(model.calls) == 1
+    assert len(model.calls) == 2
     assert _counted(again, "extracted") == 0
 
 
@@ -268,6 +273,6 @@ def test_classify_run_extracts_job_signatures_first(
         assert "Tel: 555-010-2233" in prompt  # giữ nguyên khối
         assert SignatureRepository(conn).all_keys() == set()
     else:
-        assert "| Zeta Freight LLC" in prompt
-        assert "Tel: 555-010-2233" not in prompt
+        assert f"Email: {PAT}\nZeta Freight LLC" in prompt
+        assert "Regards," not in prompt
         assert len(SignatureRepository(conn).all_keys()) == 1

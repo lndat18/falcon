@@ -356,5 +356,5 @@ def test_run_jobs_passes_signatures_to_prompt(known: bool) -> None:
             signatures={key: SignatureFields(company="Zeta Freight LLC")} if known else None,
         )
     )
-    assert ("| Zeta Freight LLC" in prompts[0]) is known
-    assert ("Tel: 555-010-2233" in prompts[0]) is not known
+    assert (f"Email: {STRANGER}\nZeta Freight LLC" in prompts[0]) is known
+    assert ("Regards,\nPat" in prompts[0]) is not known

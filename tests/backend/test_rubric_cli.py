@@ -550,8 +550,8 @@ def signed(env: Env, monkeypatch: pytest.MonkeyPatch) -> list[str]:
 def test_distill_reads_stored_signatures(env: Env, signed: list[str]) -> None:
     result = _distill()
     assert result.exit_code == 0, result.output
-    assert "| Zeta Freight LLC" in env.prompts[0]
-    assert "Tel: 555-010-2233" not in env.prompts[0]
+    assert f"Email: {MARIA}\nZeta Freight LLC" in env.prompts[0]
+    assert "Regards,\nMaria" not in env.prompts[0]
     assert signed == []
 
 
@@ -571,6 +571,6 @@ def test_llm_eval_reads_stored_signatures(
         env.write_rubric()
     result = _llm_eval(*(["--rubric", "v001"] if rubric else []))
     assert result.exit_code == 0, result.output
-    assert any("| Zeta Freight LLC" in prompt for prompt in prompts)
-    assert all("Tel: 555-010-2233" not in prompt for prompt in prompts)
+    assert any(f"Email: {MARIA}\nZeta Freight LLC" in prompt for prompt in prompts)
+    assert all("Regards,\nMaria" not in prompt for prompt in prompts)
     assert signed == []
