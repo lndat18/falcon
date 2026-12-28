@@ -1,10 +1,11 @@
 """Test web (TestClient) với repository giả thay cho PostgreSQL."""
 
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from html import unescape
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, cast
 
@@ -18,8 +19,9 @@ from falcon.backend.shipments.models import (
     ShipmentSummary,
     StoredAttachment,
     SyncStatus,
+    WeekStats,
 )
-from falcon.frontend.app import create_app, list_kpis, sanitize_filename
+from falcon.frontend.app import create_app, sanitize_filename
 
 SHA = "a" * 64
 XSS = "<script>alert(1)</script>"
@@ -42,6 +44,10 @@ class FakeRepo:
     unread_count: int = 0
     codes: tuple[str, ...] = ("AE-49270",)
     extra_emails: tuple[EmailView, ...] = ()
+    latest: dict[str, datetime | None] = {}
+    this_week: WeekStats | None = None
+    last_week: WeekStats | None = None
+    week_calls: list[tuple[datetime, datetime]] = []
 
     def __init__(self, conn: object) -> None:
         pass
@@ -55,12 +61,20 @@ class FakeRepo:
                 attachment_count=1,
                 first_sent_at=None,
                 latest_from="a@x.com",
-                latest_sent_at=datetime(2026, 11, 23, 10, 0, tzinfo=UTC),
+                latest_sent_at=FakeRepo.latest.get(code, datetime(2026, 11, 23, 10, 0, tzinfo=UTC)),
                 latest_subject=XSS,
                 unread_count=FakeRepo.unread_count,
             )
             for code in FakeRepo.codes
         ]
+
+    def week_stats(self, start: datetime, end: datetime) -> WeekStats:
+        FakeRepo.week_calls.append((start, end))
+        today = date.today()
+        monday = today - timedelta(days=today.weekday())
+        current = start.astimezone().date() == monday
+        stats = FakeRepo.this_week if current else FakeRepo.last_week
+        return stats or WeekStats(new_shipments=0, active_shipments=0, emails=0, unassigned=0)
 
     def get_shipment_detail(self, code: str) -> ShipmentDetail | None:
         if code.upper() != "AE-49270":
@@ -135,6 +149,10 @@ def client(monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> TestClient:
     FakeRepo.unread_count = 0
     FakeRepo.codes = ("AE-49270",)
     FakeRepo.extra_emails = ()
+    FakeRepo.latest = {}
+    FakeRepo.this_week = None
+    FakeRepo.last_week = None
+    FakeRepo.week_calls = []
     return TestClient(create_app(cast("Any", FakePool()), data_dir))
 
 
@@ -580,41 +598,112 @@ def test_detail_has_shortcut_hints(client: TestClient) -> None:
     assert 'aria-keyshortcuts="u Escape"' in html
 
 
-def _kpis(html: str) -> dict[str, str]:
-    return dict(
-        re.findall(
-            r'<span class="kpi-label">([^<]+)</span><span class="kpi-value">(\d+)</span>', html
-        )
+def _kpis(html: str) -> dict[str, tuple[str, str]]:
+    """Nhãn thẻ -> (giá trị, ghi chú)."""
+    cards = re.findall(
+        r'<span class="kpi-label">([^<]+)</span>\s*<span class="kpi-value">\s*(\d+)\s*</span>'
+        r'\s*<span class="kpi-note">([^<]*)</span>',
+        html,
+    )
+    return {label: (value, " ".join(note.split())) for label, value, note in cards}
+
+
+def _text(fragment: str) -> str:
+    return " ".join(unescape(re.sub(r"<[^>]+>", "", fragment)).split())
+
+
+def _monday(today: date) -> date:
+    return today - timedelta(days=today.weekday())
+
+
+def _local(day: date, hour: int = 12) -> datetime:
+    return datetime(day.year, day.month, day.day, hour).astimezone()
+
+
+def _get_on_one_day(
+    client: TestClient,
+    arrange: Callable[[date], None],
+    params: dict[str, str] | None = None,
+) -> tuple[date, str]:
+    """Dựng dữ liệu theo hôm nay rồi tải `/`; làm lại nếu vừa qua nửa đêm."""
+    while True:
+        today = date.today()
+        FakeRepo.week_calls = []
+        arrange(today)
+        page = client.get("/", params=params).text
+        if date.today() == today:
+            return today, page
+
+
+def test_index_kpis_show_this_week_with_last_week_note(client: TestClient) -> None:
+    """`weekly_spec.md` mục 5: bốn thẻ, giá trị tuần này, ghi chú là cả tuần trước."""
+    FakeRepo.this_week = WeekStats(new_shipments=1, active_shipments=2, emails=3, unassigned=4)
+    FakeRepo.last_week = WeekStats(new_shipments=51, active_shipments=52, emails=53, unassigned=54)
+
+    page = client.get("/").text
+
+    assert list(_kpis(page).items()) == [
+        ("New shipments", ("1", "51 in all of last week")),
+        ("Active shipments", ("2", "52 in all of last week")),
+        ("Emails", ("3", "53 in all of last week")),
+        ("Unassigned", ("4", "54 in all of last week")),
+    ]
+
+
+def test_index_kpis_query_local_week_bounds(client: TestClient) -> None:
+    """Mục 2, 3, 5: hỏi đúng hai khoảng 00:00 local thứ Hai đến 00:00 thứ Hai kế."""
+    today, _ = _get_on_one_day(client, lambda today: None)
+
+    monday = _monday(today)
+    week = timedelta(days=7)
+    bounds = [(_local(m, 0), _local(m + week, 0)) for m in (monday - week, monday)]
+    assert sorted(set(FakeRepo.week_calls)) == bounds
+
+
+def test_index_kpis_title_names_this_week(client: TestClient) -> None:
+    """Mục 5: dòng `This week · ...` (class `kpis-title`) nằm trên các thẻ."""
+    today, page = _get_on_one_day(client, lambda today: None)
+
+    monday = _monday(today)
+    title = re.search(r'<(\w+)[^>]*class="[^"]*\bkpis-title\b[^"]*"[^>]*>(.*?)</\1>', page, re.S)
+    assert title is not None
+    assert _text(title[2]) == f"This week · {monday:%d/%m} – {monday + timedelta(days=6):%d/%m}"
+    assert title.start() < page.index('class="kpi-label"')
+
+
+def test_index_with_query_hides_kpis(client: TestClient) -> None:
+    """Mục 5: có `q` thì không hiện thẻ."""
+    FakeRepo.codes = ("AE-49270", "AE-49271")
+
+    page = client.get("/", params={"q": "4927"}).text
+
+    assert 'class="kpis"' not in page
+    assert "kpis-title" not in page
+    assert "kpi-value" not in page
+
+
+@pytest.mark.parametrize("params", [{}, {"q": "4927"}])
+def test_index_heading_totals_listed_shipments(client: TestClient, params: dict[str, str]) -> None:
+    """Mục 5: tiêu đề có số lô, số email và số chưa đọc của danh sách đang hiện."""
+    FakeRepo.unread_count = 5
+    FakeRepo.codes = ("AE-49270", "AE-49271", "AE-49272")
+
+    page = client.get("/", params=params).text
+    head = _text(
+        page.split('class="page-head"')[1]
+        .split(">", 1)[1]
+        .split('<form class="search"')[0]
+        .split("<section")[0]
     )
 
-
-def test_index_kpis_come_from_listed_shipments(client: TestClient) -> None:
-    FakeRepo.unread_count = 2
-    FakeRepo.codes = ("AE-49270", "AE-49271", "AE-49272")
-    kpis = _kpis(client.get("/").text)
-    # Mỗi lô giả: 2 email, 1 file, 2 chưa đọc; latest_sent_at cố định (không phải hôm nay).
-    assert kpis == {"Shipments": "3", "Unread emails": "6", "Active today": "0", "Files": "3"}
+    assert "3 shipments" in head
+    assert "· 6 emails · 15 unread" in head
+    assert 'id="shown-count"' in page
 
 
-def test_list_kpis_counts_active_today() -> None:
-    now = datetime.now(UTC)
-    base = {
-        "email_count": 5,
-        "attachment_count": 2,
-        "first_sent_at": None,
-        "latest_subject": "s",
-        "latest_from": "a@x.com",
-        "unread_count": 1,
-    }
-    shipments = [
-        ShipmentSummary(code="A", latest_sent_at=now, **base),
-        ShipmentSummary(code="B", latest_sent_at=None, **base),
-    ]
-    kpi = list_kpis(shipments, now.astimezone().date())
-    assert kpi == {"shipments": 2, "emails": 10, "unread": 2, "active_today": 1, "files": 4}
-
-
-def test_index_kpis_invent_no_comparison(client: TestClient) -> None:
+def test_index_kpis_show_no_percent_or_arrow(client: TestClient) -> None:
+    """Mục 1: không phần trăm tăng giảm."""
+    FakeRepo.this_week = WeekStats(new_shipments=9, active_shipments=9, emails=9, unassigned=9)
     page = client.get("/").text
     assert 'class="kpis"' in page
     assert not re.search(
@@ -625,7 +714,120 @@ def test_index_kpis_invent_no_comparison(client: TestClient) -> None:
 def test_empty_index_kpis_are_zero(client: TestClient) -> None:
     FakeRepo.codes = ()
     kpis = _kpis(client.get("/").text)
-    assert set(kpis.values()) == {"0"}
+    assert len(kpis) == 4
+    assert set(kpis.values()) == {("0", "0 in all of last week")}
+
+
+class _WeekTable(HTMLParser):
+    """Thu các `<tbody class="day">`: nhãn, trạng thái mở và mã lô."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.groups: list[dict[str, Any]] = []
+        self.codes_outside: list[str] = []
+        self._in_group = False
+        self._in_button = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "tbody" and "day" in (values.get("class") or "").split():
+            self.groups.append({"label": "", "expanded": None, "type": None, "codes": []})
+            self._in_group = True
+        elif tag == "button" and self._in_group:
+            self._in_button = True
+            self.groups[-1]["expanded"] = values.get("aria-expanded")
+            self.groups[-1]["type"] = values.get("type")
+        elif tag == "a":
+            match = re.fullmatch(r"/shipments/(AE-\d+)", values.get("href") or "")
+            if match is None:
+                return
+            if self._in_group:
+                self.groups[-1]["codes"].append(match[1])
+            else:
+                self.codes_outside.append(match[1])
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "tbody":
+            self._in_group = False
+        elif tag == "button":
+            self._in_button = False
+
+    def handle_data(self, data: str) -> None:
+        if self._in_button:
+            self.groups[-1]["label"] += data
+
+
+def _weeks(page: str) -> _WeekTable:
+    parser = _WeekTable()
+    parser.feed(page)
+    for group in parser.groups:
+        group["label"] = " ".join(group["label"].split())
+    return parser
+
+
+def _arrange_four_weeks(today: date) -> None:
+    monday = _monday(today)
+    FakeRepo.codes = ("AE-1", "AE-2", "AE-3", "AE-4", "AE-5")
+    FakeRepo.latest = {
+        "AE-1": _local(today),
+        "AE-2": _local(monday),
+        "AE-3": _local(monday - timedelta(days=1)),
+        "AE-4": _local(date(2020, 3, 5)),
+        "AE-5": None,
+    }
+
+
+def test_index_groups_shipments_by_week_of_latest_email(client: TestClient) -> None:
+    """Mục 2, 5: mỗi tuần một `tbody.day` theo `latest_sent_at`, kèm số lô."""
+    today, page = _get_on_one_day(client, _arrange_four_weeks)
+
+    monday = _monday(today)
+    last = monday - timedelta(days=7)
+    table = _weeks(page)
+    assert [(g["label"], g["codes"], g["expanded"]) for g in table.groups] == [
+        (
+            f"This week · {monday:%d/%m} – {monday + timedelta(days=6):%d/%m} (2 shipments)",
+            ["AE-1", "AE-2"],
+            "true",
+        ),
+        (
+            f"Last week · {last:%d/%m} – {last + timedelta(days=6):%d/%m} (1 shipment)",
+            ["AE-3"],
+            "true",
+        ),
+        ("Week 02/03/2020 – 08/03/2020 (1 shipment)", ["AE-4"], "false"),
+        ("No date (1 shipment)", ["AE-5"], "false"),
+    ]
+    assert {g["type"] for g in table.groups} == {"button"}
+    assert table.codes_outside == []
+
+
+def test_index_without_recent_weeks_opens_first_group(client: TestClient) -> None:
+    """Mục 2: không có tuần này hay tuần trước thì mở nhóm đầu tiên."""
+    FakeRepo.codes = ("AE-1", "AE-2")
+    FakeRepo.latest = {"AE-1": _local(date(2020, 3, 12)), "AE-2": _local(date(2020, 3, 5))}
+
+    groups = _weeks(client.get("/").text).groups
+
+    assert [g["expanded"] for g in groups] == ["true", "false"]
+
+
+def test_index_with_query_opens_every_week(client: TestClient) -> None:
+    """Mục 2: đang lọc bằng `q` thì mở hết."""
+    _, page = _get_on_one_day(client, _arrange_four_weeks, {"q": "AE-"})
+
+    groups = _weeks(page).groups
+    assert [g["expanded"] for g in groups] == ["true"] * 4
+
+
+def test_index_keeps_columns_and_density(client: TestClient) -> None:
+    """Mục 5: cột và mật độ giữ nguyên."""
+    page = client.get("/").text
+
+    headers = [_text(h) for h in re.findall(r"<th[ >].*?</th>", page.split("</thead>")[0], re.S)]
+    assert headers == ["Code", "Emails", "Files", "Latest email", "Latest sender", "Latest subject"]
+    for density in ("compact", "normal", "roomy"):
+        assert f'data-set-density="{density}"' in page
 
 
 @pytest.mark.parametrize("path", ["/", "/shipments/AE-49270"])
