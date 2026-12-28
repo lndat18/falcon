@@ -9,12 +9,12 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
-from falcon.agent.extraction.email_cleaner import (
+from falcon.agent.cleaning.email_cleaner import (
     find_repeated_lines,
     split_reply,
     split_trailing_repeats,
 )
-from falcon.agent.extraction.signature import extract_signature
+from falcon.agent.cleaning.signature import extract_signature
 from falcon.backend.shipments.models import EmailView
 from falcon.backend.shipments.parties import PartyDirectory, is_baylink
 

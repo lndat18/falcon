@@ -9,15 +9,15 @@ from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
 
-from falcon.agent.extraction.email_cleaner import (
+from falcon.agent.cleaning.email_cleaner import (
     find_repeated_lines,
     is_header_line,
     normalize_line,
     split_reply,
     split_trailing_repeats,
 )
-from falcon.agent.extraction.known_templates import collapse_pickup_request
-from falcon.agent.extraction.signature import (
+from falcon.agent.cleaning.known_templates import collapse_pickup_request
+from falcon.agent.cleaning.signature import (
     extract_signature,
     format_signature,
     is_internal,
