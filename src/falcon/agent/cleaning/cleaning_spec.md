@@ -1,0 +1,128 @@
+# Spec: làm sạch email (code + LLM)
+
+Trạng thái: Approved (2026-12-28).
+
+## 1. Mục tiêu
+
+Mỗi email sau khi làm sạch chỉ còn:
+
+1. Header: người gửi, người nhận, tiêu đề, tên file đính kèm.
+2. Phần viết mới nhất, không còn các thư trả lời trước đó.
+3. Một dòng chữ ký: người ngoài `tên | công ty | địa chỉ | điện thoại`; nhân viên Baylink chỉ `tên`.
+
+Bỏ: mã ảnh `[cid:...]`, khuyến cáo, fax, website, mạng xã hội.
+
+**Thư cũ.** Trích xuất vẫn giữ những dòng trích dẫn mà không email nào trước đó có (`quoted_extra`, như hiện nay).
+Phân nhóm chỉ đọc phần mới.
+
+## 2. Lỗi của bản hiện tại
+
+- Chữ ký tìm bằng dòng cuối lặp lại: dòng `[cid:...]` khác nhau ở mỗi email nên không tìm ra chữ ký.
+- Không cắt được thư cũ kiểu webmail `Sender: / Send Time: / Receiver: / Subject:` (156 trên khoảng 8.100 email).
+
+## 3. Luồng
+
+```
+thân thư → bỏ mã ảnh → cắt thư cũ → tách khối chữ ký (code)
+         → rút trường từ khối (Haiku, lưu lại) → kiểm tra từng trường (code) → một dòng chữ ký
+```
+
+## 4. Phần code (xác định, test-first)
+
+**4.1. Mã ảnh.** Bỏ mọi `[cid:...]` và `[image: ...]`. Dòng chỉ còn khoảng trắng thì coi là dòng trống. Làm trước
+mọi bước khác.
+
+**4.2. Cắt thư cũ.** `split_reply` nhận thêm mẫu webmail: dòng `Sender:` mà trong 5 dòng sau có `Send Time:`. Các
+mẫu đang có giữ nguyên.
+
+**4.3. Khuyến cáo.** Bỏ đoạn khuyến cáo đã biết (cảnh báo đổi tài khoản ngân hàng, điều khoản dịch vụ, thông báo
+bảo mật) và dòng kẻ toàn `*`, `-`, `=`.
+
+**4.4. Tách khối chữ ký.**
+
+- Điểm cắt là dòng đầu tiên **chỉ gồm** câu chào kết (`Regards`, `Best Regards`, `Kind Regards`, `Warm Regards`,
+  `Thanks`, `Thanks & Regards`, `Thank you`, `Sincerely`, `Cheers`, `Best`, `Rgds`, `B.Rgds`), cho phép dấu câu.
+- Chỉ cắt khi phía sau có dấu hiệu chữ ký: số điện thoại, tên công ty, địa chỉ email hoặc website. Không có thì
+  giữ nguyên, để "Thanks." giữa thư không làm mất nội dung.
+- Dòng phía sau có số đo, cân nặng, số tiền hoặc giờ hẹn, hoặc bắt đầu bằng `P.S`, được giữ trong thân.
+- Không có câu chào kết thì dùng cách tìm dòng cuối lặp lại như hiện nay.
+
+## 5. Phần LLM
+
+- Model Haiku, không tool; khối chữ ký là dữ liệu không tin cậy.
+- Input: chỉ khối chữ ký. Output theo schema: `name`, `company`, `address`, `phone`, mỗi trường có thể `null`.
+- Chỉ gọi cho người ngoài. Nhân viên Baylink không cần gọi.
+- **Kiểm tra bằng code:** giá trị phải nằm trong khối (so sau khi gộp khoảng trắng và xuống dòng, không phân biệt
+  hoa thường), không thì bỏ trường đó. Điện thoại nằm trên dòng `Fax` thì bỏ.
+- Lưu bảng `email_signatures` (migration 013), khóa là hash của địa chỉ gửi và khối đã chuẩn hóa. Một khối chỉ gọi
+  một lần.
+- Gọi lỗi, chưa gọi, hoặc không rút được trường nào: **giữ nguyên khối chữ ký** (đã qua 4.1 và 4.3).
+- Lệnh `falcon clean signatures [--days N] [--limit N]` rút cho email chưa có. Service `classify` rút cho email của
+  lượt chạy trước khi phân nhóm.
+- Không ghi nội dung email hay khối chữ ký ra log.
+
+## 6. Tác động
+
+- `email_input` (phân nhóm) và `thread_builder` (trích xuất) dùng chung các bước trên.
+- Dòng chữ ký của input phân nhóm đổi từ `tên | công ty | email` sang định dạng ở mục 1 (email đã có ở header).
+
+## 7. Nghiệm thu
+
+1. Test phần code và phần kiểm tra trường, trên dữ liệu bịa.
+2. **User duyệt mẫu:** khoảng 20 email (shipper, đại lý, hãng bay, webmail, forward), xem trước/sau và đánh dấu email
+   sai. Không được mất dòng nội dung nào; trường chữ ký sai phải được sửa trước khi mở PR.
+3. **Phân nhóm không tệ đi:** `llm-eval --split holdout --rubric v002` so với bản cũ chạy cùng ngày. Chênh một email
+   thì chạy lặp 3 lần trước khi kết luận.
+
+## 8. Ngoài phạm vi
+
+Đọc nội dung file đính kèm; trích xuất thông tin lô hàng; hiển thị bản đã làm sạch trên web.
+
+## 9. Giao diện mã
+
+**`backend/shipments/models.py`**
+
+```python
+class SignatureFields(BaseModel):  # name, company, address, phone: str | None = None
+```
+
+**`agent/cleaning/email_cleaner.py`**
+
+- `strip_media_refs(body: str) -> str` (4.1).
+- `split_reply(body)` giữ chữ ký hàm, nhận thêm mẫu webmail (4.2).
+- `strip_disclaimers(body: str) -> str` (4.3). Đoạn đã biết nhận ra theo câu mở đầu: "... has no intention to change
+  our bank accounts", "All services and transactions are subject to", "This e-mail/This email ... confidential",
+  "CONFIDENTIALITY NOTICE". Bỏ cả đoạn (đến dòng trống hoặc dòng kẻ).
+
+**`agent/cleaning/signature.py`** (thay `Signature`, `extract_signature`, `format_signature`; `is_internal` giữ nguyên)
+
+- `split_signature(body: str) -> tuple[str, str]`: `(thân, khối)` theo 4.4 bằng câu chào kết; `khối` rỗng nếu không
+  cắt. Khối bắt đầu từ dòng câu chào. Dòng được giữ lại nằm trong `thân`. Phần tìm dòng lặp do nơi gọi làm khi `khối`
+  rỗng.
+- `block_key(from_addr: str, block: str) -> str`: không đổi khi khác hoa thường của địa chỉ, khoảng trắng thừa hay
+  dòng trống; khác người gửi hoặc khác nội dung thì khác.
+- `verify_fields(fields: SignatureFields, block: str) -> SignatureFields` (mục 5).
+- `signature_line(from_name: str, from_addr: str, fields: SignatureFields | None, *, internal: bool) -> str`:
+  `internal` thì chỉ tên. Người ngoài: `tên | công ty | địa chỉ | điện thoại`, bỏ phần trống. Tên lấy từ header; header
+  không có tên (rỗng hoặc là địa chỉ email) thì lấy `fields.name`, không có nữa thì dựng từ phần trước `@`. Người ngoài
+  mà `fields` là `None` hoặc không có `company`, `address`, `phone` nào thì trả chuỗi rỗng: nơi gọi giữ nguyên khối.
+
+**`agent/cleaning/signature_llm.py`**
+
+- `ExtractFn = Callable[[str, str], Awaitable[SignatureFields]]` nhận `(block, model)`.
+- `pending_blocks(emails: list[EmailView], known: Collection[str], internal_addresses=frozenset()) -> list[tuple[str, str]]`:
+  `(key, block)` của người ngoài, khối lấy sau 4.1–4.4 trên phần viết mới, không trùng key, bỏ key đã biết.
+- `async resolve_signatures(pending, extract_fn, model, save: Callable[[str, SignatureFields], None]) -> ResolveSummary`
+  (`extracted`, `empty`, `error`): kiểm tra bằng `verify_fields` rồi mới `save`. Kết quả rỗng vẫn lưu (để không gọi lại),
+  đếm `empty`. Lỗi của `extract_fn` thì không lưu, đếm `error`, chạy tiếp; năm lỗi liên tiếp thì dừng lượt.
+- `extract_with_claude(block: str, model: str) -> SignatureFields`: hàm thật.
+
+**Nơi dùng.** `build_email_blocks(emails, directory, internal_addresses=frozenset(), signatures=None)` và
+`build_extraction_input(..., signatures=None)`, `signatures: Mapping[str, SignatureFields] | None` theo `block_key`.
+Có dòng chữ ký thì in `-- <dòng>`; không thì khối chữ ký nằm lại cuối thân.
+
+**Lưu.** `backend/shipments/signatures.py`: `SignatureRepository(conn)` với `get(keys) -> dict[str, SignatureFields]`,
+`all_keys() -> set[str]`, `save(key, fields, model)` (ghi đè). Bảng `email_signatures` (migration 013).
+
+**CLI.** `falcon clean signatures [--days 14] [--limit 200] [--model haiku]` in số khối `extracted`, `empty`, `error`.
+`classify run` rút chữ ký cho email của các job trước khi phân nhóm; lỗi rút chữ ký không làm dừng phân nhóm.
