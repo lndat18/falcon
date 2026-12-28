@@ -9,14 +9,21 @@
 {% block content %}
 <div class="page-head">
   <h1>Shipments</h1>
-  <div class="muted" aria-live="polite"><span id="shown-count">{{ shipments | length }}</span> shipment{{ "" if shipments | length == 1 else "s" }}{% if q %} matching “{{ q }}”{% endif %}<span id="shown-of" hidden> (filtered from {{ shipments | length }})</span></div>
+  <div class="muted" aria-live="polite"><span id="shown-count">{{ shipments | length }}</span> shipment{{ "" if shipments | length == 1 else "s" }}{% if q %} matching “{{ q }}”{% endif %}<span id="shown-of" hidden> (filtered from {{ shipments | length }})</span> · {{ email_total }} email{{ "" if email_total == 1 else "s" }} · {{ unread_total }} unread</div>
 </div>
-<section class="kpis" aria-label="Summary{% if q %} of matching shipments{% endif %}">
-  <div class="kpi"><span class="kpi-label">Shipments</span><span class="kpi-value">{{ kpi.shipments }}</span><span class="kpi-note">{{ kpi.emails }} email{{ "" if kpi.emails == 1 else "s" }} in total</span></div>
-  <div class="kpi"><span class="kpi-label">Unread emails</span><span class="kpi-value">{{ kpi.unread }}</span><span class="kpi-note">not opened yet</span></div>
-  <div class="kpi"><span class="kpi-label">Active today</span><span class="kpi-value">{{ kpi.active_today }}</span><span class="kpi-note">shipments with email sent today</span></div>
-  <div class="kpi"><span class="kpi-label">Files</span><span class="kpi-value">{{ kpi.files }}</span><span class="kpi-note">attachments in total</span></div>
+{% if this_week %}
+<h2 class="kpis-title">{{ week_title }}</h2>
+<section class="kpis" aria-label="This week compared with last week">
+  {% for label, now, before in [
+    ("New shipments", this_week.new_shipments, last_week.new_shipments),
+    ("Active shipments", this_week.active_shipments, last_week.active_shipments),
+    ("Emails", this_week.emails, last_week.emails),
+    ("Unassigned", this_week.unassigned, last_week.unassigned),
+  ] %}
+  <div class="kpi"><span class="kpi-label">{{ label }}</span><span class="kpi-value">{{ now }}</span><span class="kpi-note">{{ before }} in all of last week</span></div>
+  {% endfor %}
 </section>
+{% endif %}
 <form class="search" method="get" action="/">
   <input type="search" name="q" value="{{ q }}" maxlength="64"
          placeholder="Filter by code, sender or subject" aria-label="Filter shipments">
@@ -38,8 +45,12 @@
         <th>Code</th><th class="num">Emails</th><th class="num">Files</th><th>Latest email</th><th>Latest sender</th><th>Latest subject</th>
       </tr>
     </thead>
-    <tbody>
-    {% for s in shipments %}
+    {% for week in weeks %}
+    <tbody class="day{{ '' if week.open else ' collapsed' }}">
+      <tr class="day-head">
+        <th colspan="6" scope="rowgroup"><button type="button" aria-expanded="{{ 'true' if week.open else 'false' }}">{{ week.label }} ({{ week.items | length }} shipment{{ "" if week.items | length == 1 else "s" }})</button></th>
+      </tr>
+      {% for s in week.items %}
       <tr class="ship-row">
         <td class="nowrap code"><a {% if s.unread_count %}class="code-unread" {% endif %}href="/shipments/{{ s.code | urlencode }}">{{ s.code }}</a>{% if s.unread_count %}<span class="unread-badge" title="Unread emails">{{ s.unread_count }}</span>{% endif %}</td>
         <td class="num">{{ s.email_count }}</td>
@@ -48,17 +59,21 @@
         <td><span class="clamp from" title="{{ s.latest_from }}">{{ s.latest_from | e | replace("@", ("@<wbr>"|safe)) | replace(".", (".<wbr>"|safe)) }}</span></td>
         <td><span class="clamp" title="{{ s.latest_subject }}">{{ s.latest_subject }}</span></td>
       </tr>
+      {% endfor %}
+    </tbody>
     {% else %}
+    <tbody>
       <tr>
         <td colspan="6" class="muted">
           {% if q %}No matching shipments.{% else %}No data yet. Run
           <code>falcon sync</code> to fetch emails.{% endif %}
         </td>
       </tr>
-    {% endfor %}
     </tbody>
+    {% endfor %}
   </table>
 </div>
+<script src="/static/weeks.js"></script>
 <script>
   (function () {
     var root = document.documentElement;
@@ -79,6 +94,8 @@
     // Lọc tức thì theo mã / người gửi / tiêu đề trên các dòng đang hiển thị.
     var input = document.querySelector("form.search input[name=q]");
     var rows = document.querySelectorAll("tr.ship-row");
+    var table = document.querySelector("table.shipments");
+    var weeks = document.querySelectorAll("tbody.day");
     var count = document.getElementById("shown-count");
     var of = document.getElementById("shown-of");
     input.addEventListener("input", function () {
@@ -87,6 +104,13 @@
         var hit = !needle || r.textContent.toLowerCase().indexOf(needle) !== -1;
         r.hidden = !hit;
         if (hit) n++;
+      });
+      // Đang lọc thì hiện cả hàng khớp trong tuần thu gọn; xóa chữ thì về trạng thái cũ.
+      table.classList.toggle("filtering", !!needle);
+      weeks.forEach(function (w) {
+        w.hidden = !w.querySelector("tr.ship-row:not([hidden])");
+        w.querySelector(".day-head button").setAttribute("aria-expanded",
+          String(!!needle || !w.classList.contains("collapsed")));
       });
       count.textContent = n;
       of.hidden = !needle;

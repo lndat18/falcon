@@ -11,18 +11,27 @@
 {% block content %}
 <div class="page-head">
   <h1>Unassigned</h1>
-  <div class="muted" aria-live="polite">{{ unassigned.total }} email{{ "" if unassigned.total == 1 else "s" }} without a shipment code{% if q %} matching “{{ q }}”{% endif %}</div>
+  <div class="muted" aria-live="polite">{% if kind %}{{ shown | length }} of {% endif %}{{ unassigned.total }} email{{ "" if unassigned.total == 1 else "s" }} without a shipment code{% if q %} matching “{{ q }}”{% endif %}</div>
   <form id="mark-all" method="post" action="/unassigned/read{% if q %}?q={{ q | urlencode }}{% endif %}"
-        {%- if not unassigned.unread_total %} hidden{% endif %}>
+        {%- if kind or not unassigned.unread_total %} hidden{% endif %}>
     <button type="submit">{{ "Mark matching as read" if q else "Mark all as read" }}</button>
   </form>
 </div>
 <form class="search" method="get" action="/unassigned">
   <input type="search" name="q" value="{{ q }}" maxlength="64"
          placeholder="Filter by sender or subject" aria-label="Filter unassigned emails">
+  {% if kind %}<input type="hidden" name="kind" value="{{ kind }}">{% endif %}
   <button type="submit">Filter</button>
-  {% if q %}<a href="/unassigned">Clear filter</a>{% endif %}
+  {% if q %}<a href="/unassigned{% if kind %}?kind={{ kind }}{% endif %}">Clear filter</a>{% endif %}
 </form>
+<nav class="kinds" aria-label="Email type">
+  {% for key, label, count in [("", "All", unassigned.items | length)] + kinds %}
+  {% set query = [("q", q)] if q else [] %}
+  {% if key %}{% set query = query + [("kind", key)] %}{% endif %}
+  <a class="channel-btn" href="/unassigned{% if query %}?{{ query | urlencode }}{% endif %}"
+     {%- if key == kind %} aria-current="true"{% endif %}>{{ label }} <span class="muted">({{ count }})</span></a>
+  {% endfor %}
+</nav>
 <div class="panel">
   <table class="shipments">
     <colgroup>
@@ -34,16 +43,14 @@
       </tr>
     </thead>
     {% set truncated = unassigned.total > unassigned.items | length %}
-    {% for group in group_emails_by_day(unassigned.items, today) %}
-    <tbody class="day">
+    {% for week in weeks %}
+    <tbody class="day{{ '' if week.open else ' collapsed' }}">
       <tr class="day-head">
-        {% set label = group.label %}
-        {% if truncated and loop.last %}
-          {% set label = label | replace(" messages)", "+ messages)") | replace(" message)", "+ messages)") %}
-        {% endif %}
-        <th colspan="5" scope="rowgroup"><button type="button" aria-expanded="true">{{ label }}</button></th>
+        {% set cut = truncated and loop.last %}
+        {% set n = week.items | length %}
+        <th colspan="5" scope="rowgroup"><button type="button" aria-expanded="{{ 'true' if week.open else 'false' }}">{{ week.label }} ({{ n }}{{ "+" if cut }} email{{ "" if n == 1 and not cut else "s" }})</button></th>
       </tr>
-      {% for m in group.emails %}
+      {% for m in week.items %}
       <tr{% if not m.is_read %} class="unread"{% endif %}>
         {% set sender = m.from_name or m.from_addr %}
         <td><span class="clamp from" title="{{ m.from_addr }}">{{ sender | e | replace("@", ("@<wbr>"|safe)) | replace(".", (".<wbr>"|safe)) }}</span></td>
@@ -58,7 +65,7 @@
     <tbody>
       <tr>
         <td colspan="5" class="muted">
-          {% if q %}No matching emails.{% else %}No emails without a shipment code.{% endif %}
+          {% if q or kind %}No matching emails.{% else %}No emails without a shipment code.{% endif %}
         </td>
       </tr>
     </tbody>
@@ -68,12 +75,5 @@
   <p class="muted truncated">Showing newest {{ limit }} of {{ unassigned.total }}. Use the filter to narrow the list.</p>
   {% endif %}
 </div>
-<script>
-  document.querySelectorAll("tbody.day .day-head button").forEach(function (button) {
-    button.addEventListener("click", function () {
-      var collapsed = button.closest("tbody").classList.toggle("collapsed");
-      button.setAttribute("aria-expanded", String(!collapsed));
-    });
-  });
-</script>
+<script src="/static/weeks.js"></script>
 {% endblock %}
