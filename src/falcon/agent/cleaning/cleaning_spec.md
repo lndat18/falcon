@@ -8,7 +8,18 @@ Mỗi email sau khi làm sạch chỉ còn:
 
 1. Header: người gửi, người nhận, tiêu đề, tên file đính kèm.
 2. Phần viết mới nhất, không còn các thư trả lời trước đó.
-3. Một dòng chữ ký: người ngoài `tên | công ty | địa chỉ | điện thoại`; nhân viên Baylink chỉ `tên`.
+3. Chữ ký rút gọn, giống nhau cho người ngoài và nhân viên Baylink, mỗi trường một dòng, đúng thứ tự:
+
+```
+Alex Tran (Mr)
+Email: alex@baylinkusa.com
+BAYLINK SHIPPING INC.
+SPRINGFIELD, NY 10000 USA
+Tel: 1-555-010-0100 (Office direct phone)
+```
+
+(tên, email người gửi, công ty, địa chỉ, điện thoại; trường không có thì bỏ dòng đó). Câu chào kết, ghi chú,
+khuyến cáo không còn.
 
 Bỏ: mã ảnh `[cid:...]`, khuyến cáo, fax, website, mạng xã hội.
 
@@ -24,7 +35,7 @@ Phân nhóm chỉ đọc phần mới.
 
 ```
 thân thư → bỏ mã ảnh → cắt thư cũ → tách khối chữ ký (code)
-         → rút trường từ khối (Haiku, lưu lại) → kiểm tra từng trường (code) → một dòng chữ ký
+         → rút trường từ khối (Haiku, lưu lại) → kiểm tra từng trường (code) → chữ ký rút gọn
 ```
 
 ## 4. Phần code (xác định, test-first)
@@ -57,7 +68,8 @@ bảo mật), thông báo nghỉ lễ của Baylink ("Our office will be closed 
 
 - Model Haiku, không tool; khối chữ ký là dữ liệu không tin cậy.
 - Input: chỉ khối chữ ký. Output theo schema: `name`, `company`, `address`, `phone`, mỗi trường có thể `null`.
-- Chỉ gọi cho người ngoài. Nhân viên Baylink không cần gọi.
+- Gọi cho mọi người gửi, kể cả nhân viên Baylink. Tên và điện thoại chép cả phần ghi chú đi kèm trong ngoặc
+  (`(Mr)`, `(Office direct phone)`).
 - **Kiểm tra bằng code:** giá trị phải nằm trong khối (so sau khi gộp khoảng trắng và xuống dòng, không phân biệt
   hoa thường), không thì bỏ trường đó. Điện thoại nằm trên dòng `Fax` thì bỏ.
 - Lưu bảng `email_signatures` (migration 013), khóa là hash của địa chỉ gửi và khối đã chuẩn hóa. Một khối chỉ gọi
@@ -70,7 +82,7 @@ bảo mật), thông báo nghỉ lễ của Baylink ("Our office will be closed 
 ## 6. Tác động
 
 - `email_input` (phân nhóm) và `thread_builder` (trích xuất) dùng chung các bước trên.
-- Dòng chữ ký của input phân nhóm đổi từ `tên | công ty | email` sang định dạng ở mục 1 (email đã có ở header).
+- Chữ ký trong input phân nhóm đổi từ một dòng `tên | công ty | email` sang định dạng nhiều dòng ở mục 1.
 
 ## 7. Nghiệm thu
 
@@ -108,16 +120,17 @@ class SignatureFields(BaseModel):  # name, company, address, phone: str | None =
 - `block_key(from_addr: str, block: str) -> str`: không đổi khi khác hoa thường của địa chỉ, khoảng trắng thừa hay
   dòng trống; khác người gửi hoặc khác nội dung thì khác.
 - `verify_fields(fields: SignatureFields, block: str) -> SignatureFields` (mục 5).
-- `signature_line(from_name: str, from_addr: str, fields: SignatureFields | None, *, internal: bool) -> str`:
-  `internal` thì chỉ tên. Người ngoài: `tên | công ty | địa chỉ | điện thoại`, bỏ phần trống. Tên lấy từ header; header
-  không có tên (rỗng hoặc là địa chỉ email) thì lấy `fields.name`, không có nữa thì dựng từ phần trước `@`. Người ngoài
-  mà `fields` là `None` hoặc không có `company`, `address`, `phone` nào thì trả chuỗi rỗng: nơi gọi giữ nguyên khối.
+- `signature_text(from_name: str, from_addr: str, fields: SignatureFields | None) -> str` (thay `signature_line`):
+  các dòng ở mục 1 nối bằng `\n`: tên, `Email: <from_addr>`, công ty, địa chỉ, `Tel: <điện thoại>`; khoảng trắng và
+  xuống dòng trong một trường gộp thành một dấu cách; bỏ dòng của trường trống. Tên lấy `fields.name`; không có thì
+  lấy tên header; header cũng không có (rỗng hoặc là địa chỉ email) thì dựng từ phần trước `@`. `fields` là `None`
+  hoặc không có `company`, `address`, `phone` nào thì trả chuỗi rỗng: nơi gọi giữ nguyên khối.
 
 **`agent/cleaning/signature_llm.py`**
 
 - `ExtractFn = Callable[[str, str], Awaitable[SignatureFields]]` nhận `(block, model)`.
-- `pending_blocks(emails: list[EmailView], known: Collection[str], internal_addresses=frozenset()) -> list[tuple[str, str]]`:
-  `(key, block)` của người ngoài, khối lấy sau 4.1–4.4 trên phần viết mới, không trùng key, bỏ key đã biết.
+- `pending_blocks(emails: list[EmailView], known: Collection[str], only: Collection[int] | None = None) -> list[tuple[str, str]]`:
+  `(key, block)` của mọi người gửi (bỏ tham số `internal_addresses`), khối lấy sau 4.1–4.4 trên phần viết mới, không trùng key, bỏ key đã biết.
 - `async resolve_signatures(pending, extract_fn, model, save: Callable[[str, SignatureFields], None]) -> ResolveSummary`
   (`extracted`, `empty`, `error`): kiểm tra bằng `verify_fields` rồi mới `save`. Kết quả rỗng vẫn lưu (để không gọi lại),
   đếm `empty`. Lỗi của `extract_fn` thì không lưu, đếm `error`, chạy tiếp; năm lỗi liên tiếp thì dừng lượt.
@@ -125,7 +138,7 @@ class SignatureFields(BaseModel):  # name, company, address, phone: str | None =
 
 **Nơi dùng.** `build_email_blocks(emails, directory, internal_addresses=frozenset(), signatures=None)` và
 `build_extraction_input(..., signatures=None)`, `signatures: Mapping[str, SignatureFields] | None` theo `block_key`.
-Có dòng chữ ký thì in `-- <dòng>`; không thì khối chữ ký nằm lại cuối thân.
+Có chữ ký rút gọn thì in một dòng `--` rồi các dòng đó; không thì khối chữ ký nằm lại cuối thân.
 
 **Lưu.** `backend/shipments/signatures.py`: `SignatureRepository(conn)` với `get(keys) -> dict[str, SignatureFields]`,
 `all_keys() -> set[str]`, `save(key, fields, model)` (ghi đè). Bảng `email_signatures` (migration 013).
