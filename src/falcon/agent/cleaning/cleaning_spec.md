@@ -40,11 +40,12 @@ bảo mật) và dòng kẻ toàn `*`, `-`, `=`.
 
 **4.4. Tách khối chữ ký.**
 
-- Điểm cắt là dòng đầu tiên **chỉ gồm** câu chào kết (`Regards`, `Best Regards`, `Kind Regards`, `Warm Regards`,
+- Điểm cắt là dòng **cuối cùng** (có dấu hiệu chữ ký phía sau) **chỉ gồm** câu chào kết (`Regards`, `Best Regards`, `Kind Regards`, `Warm Regards`,
   `Thanks`, `Thanks & Regards`, `Thank you`, `Sincerely`, `Cheers`, `Best`, `Rgds`, `B.Rgds`), cho phép dấu câu.
 - Chỉ cắt khi phía sau có dấu hiệu chữ ký: số điện thoại, tên công ty, địa chỉ email hoặc website. Không có thì
   giữ nguyên, để "Thanks." giữa thư không làm mất nội dung.
-- Dòng phía sau có số đo, cân nặng, số tiền hoặc giờ hẹn, hoặc bắt đầu bằng `P.S`, được giữ trong thân.
+- Dòng phía sau có số đo, cân nặng, số tiền hoặc giờ hẹn, hoặc bắt đầu bằng `P.S`,
+  kết thúc bằng `?`, hoặc có chữ `please`/`pls`/`kindly`, được giữ trong thân.
 - Không có câu chào kết thì dùng cách tìm dòng cuối lặp lại như hiện nay.
 
 ## 5. Phần LLM
@@ -126,3 +127,7 @@ Có dòng chữ ký thì in `-- <dòng>`; không thì khối chữ ký nằm l�
 
 **CLI.** `falcon clean signatures [--days 14] [--limit 200] [--model haiku]` in số khối `extracted`, `empty`, `error`.
 `classify run` rút chữ ký cho email của các job trước khi phân nhóm; lỗi rút chữ ký không làm dừng phân nhóm.
+
+**Cùng một input khi đo và khi chạy.** `classify run`, `parties input`, `parties llm-eval` và `rubric distill` đều đọc
+`email_signatures` và truyền `signatures=` vào `build_email_blocks`. `run_jobs` nhận `signatures=` (tùy chọn) và truyền
+tiếp tới `classify_email`. `parties input`, `llm-eval`, `distill` chỉ đọc, không gọi model để rút thêm.
