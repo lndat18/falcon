@@ -209,7 +209,7 @@ vì thấy đáp án của AI khi duyệt sẽ làm nhãn đo bị thiên lệch
 
 - `--rubric` bắt buộc, không tự lấy bản mới nhất: bản chưa đo không được tự chạy thật.
 - Chỉ in số đếm và mã lỗi, không in subject, thân thư, lý do hay câu trích.
-- `docker-compose.yml` thêm service `classify` chạy `classify run --loop --rubric v001`, cùng uid với `web`,
+- `docker-compose.yml` thêm service `classify` chạy `classify run --loop --rubric v002`, cùng uid với `web`,
   `config` chỉ đọc, `CLAUDE_CONFIG_DIR` trỏ vào thư mục tạm trong container (hết cảnh báo EACCES).
 - Thiếu `CLAUDE_CODE_OAUTH_TOKEN` hoặc thiếu rubric: báo lỗi rõ và thoát, `sync` và `web` vẫn chạy.
 - Email cũ hơn 14 ngày: chạy tay một lần `classify run --days 0 --limit 0` nếu cần.

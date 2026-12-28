@@ -63,7 +63,7 @@ services:
   # cần CLAUDE_CODE_OAUTH_TOKEN trong .env. Lỗi ở đây không ảnh hưởng sync và web.
   classify:
     <<: *app
-    command: ["classify", "run", "--loop", "--rubric", "v001"]
+    command: ["classify", "run", "--loop", "--rubric", "v002"]
     restart: unless-stopped
     user: "${FALCON_UID:-1000}:${FALCON_GID:-1000}"
     environment:
