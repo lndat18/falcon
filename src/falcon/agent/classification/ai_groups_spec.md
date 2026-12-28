@@ -176,9 +176,12 @@ trước (email không có ngày gửi ở cuối), cắt ở `limit`; `limit=0`
 
 **Chạy (`run_jobs`).** Kết quả `classified`/`uncertain` lưu ngay sau từng email, để dừng giữa chừng không mất.
 `party` khi `uncertain` là `suggested_group`. Lỗi từ `classify_fn` ở một email thì chạy tiếp, và dòng `error`
-(`reason` là tên lớp lỗi) chỉ lưu ở cuối lượt nếu lượt không bị dừng. Lỗi từ `save` thì ném ra ngoài. Năm email lỗi liên tiếp thì dừng lượt (`aborted=True`), chờ chu kỳ sau: đó thường là hết
-hạn mức hoặc mất mạng. Các lỗi trong một lượt bị dừng **không** được tính vào `attempts`, để sự cố chung
-không làm email bị bỏ hẳn: các dòng `error` của lượt đó không được lưu. `RunSummary.error` vẫn đếm chúng. Sau khi
+(`reason` là tên lớp lỗi) chỉ lưu ở cuối lượt, khi lượt không bị dừng **và có ít nhất một email gọi model thành công**
+(`classified` hoặc `uncertain`). Lỗi từ `save` thì ném ra ngoài. Năm email lỗi liên tiếp thì dừng lượt
+(`aborted=True`), chờ chu kỳ sau: đó thường là hết hạn mức hoặc mất mạng. Lỗi của lượt bị dừng, hoặc của lượt không
+có lần gọi nào thành công (kể cả lượt chỉ 1–4 email), **không** được lưu nên không tính vào `attempts`: sự cố chung
+không được làm email bị bỏ hẳn. Email hỏng riêng mà đứng một mình trong lượt thì được thử lại mỗi chu kỳ cho tới khi
+chạy cùng một email thành công hoặc ra khỏi khoảng `days`; chấp nhận. `RunSummary.error` vẫn đếm mọi lỗi. Sau khi
 dừng không bắt đầu email mới; email đang chạy dở được chạy nốt và lưu nếu thành công. "Liên tiếp" tính theo thứ tự
 hoàn thành; một email thành công đưa bộ đếm về 0.
 
