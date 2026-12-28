@@ -1043,6 +1043,12 @@ def classify_report() -> None:
         typer.echo(format_ai_report(rows))
 
 
+def _cleaned_texts(conn: Connection[DictRow], emails: list[EmailView]) -> dict[int, str]:
+    """Nội dung model nhận của từng email, cho trang shipment; chỉ đọc, không gọi model."""
+    blocks = build_email_blocks(emails, load_party_directory(), signatures=_stored_signatures(conn))
+    return {email_id: block.text for email_id, block in blocks.items()}
+
+
 @app.command("web")
 def web(
     port: int = typer.Option(8000, help="Cổng lắng nghe."),
@@ -1065,7 +1071,9 @@ def web(
     )
     pool = cast("ConnectionPool[Connection[DictRow]]", raw_pool)
     with raw_pool:
-        web_app = create_app(pool, config.data_dir, config.interval_seconds)
+        web_app = create_app(
+            pool, config.data_dir, config.interval_seconds, cleaned_texts=_cleaned_texts
+        )
         uvicorn.run(web_app, host=host, port=port)
 
 

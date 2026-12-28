@@ -15,6 +15,10 @@
   .ai-mark { white-space: nowrap; }
   .ai-note blockquote { margin: .25rem 0 0; padding-left: .6rem; border-left: 2px solid var(--line); }
   .row-num { font-variant-numeric: tabular-nums; }
+  .pane details.cleaned { flex: none; margin: .6rem 0 0; }
+  .pane details.cleaned summary { cursor: pointer; font-weight: 600; }
+  .pane details.cleaned pre { max-height: 50vh; overflow: auto; margin: .4rem 0 0; white-space: pre-wrap;
+    overflow-wrap: anywhere; font: inherit; background: var(--bg); border-radius: var(--r-ctl); padding: .8rem; }
 </style>{% endblock %}
 {% block body_class %}fill{% endblock %}
 {% block main_class %}fill{% endblock %}
@@ -173,6 +177,12 @@
         </ul>
         {% endif %}
       </div>
+      {% if e.id in cleaned %}
+      <details class="cleaned">
+        <summary>Bản đã làm sạch</summary>
+        <pre>{{ cleaned[e.id] }}</pre>
+      </details>
+      {% endif %}
       {% if e.body_html %}
       {# Tuyệt đối không thêm allow-scripts: cùng allow-same-origin sẽ mất cách ly.
          Thân mail để ở data-srcdoc, chỉ gán srcdoc khi mail được chọn (không nạp 50 iframe). #}
@@ -392,7 +402,7 @@
       const strip = (node) => {
         if (!node) return "";
         const copy = node.cloneNode(true);
-        for (const n of copy.querySelectorAll("select, button, .party-box, .chan, .gold-mark, .ai-mark, .ai-note")) n.remove();
+        for (const n of copy.querySelectorAll("select, button, .party-box, .chan, .gold-mark, .ai-mark, .ai-note, .cleaned")) n.remove();
         return copy.textContent;
       };
       searchText.set(id, `#${row.dataset.number} ${id} ${strip(row)} ${strip(pane)}`.toLowerCase());
