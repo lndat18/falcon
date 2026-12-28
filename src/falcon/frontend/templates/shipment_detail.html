@@ -1,6 +1,14 @@
 {% extends "base.html" %}
 {% block title %}{{ shipment.code }}{% endblock %}
-{% block head_extra %}<script>try{document.documentElement.dataset.density=localStorage.getItem("falcon.density")||"normal"}catch(e){document.documentElement.dataset.density="normal"}</script>{% endblock %}
+{% block head_extra %}<script>try{document.documentElement.dataset.density=localStorage.getItem("falcon.density")||"normal"}catch(e){document.documentElement.dataset.density="normal"}</script>
+<style>
+  /* Nút Giữ riêng đang bật. */
+  .holdout-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  /* Email lệch: nhãn bạn chọn khác nhóm code gán. Làm nổi hàng và cho lọc riêng để duyệt lại. */
+  a.row.mismatch { background: var(--c-unknown-bg); box-shadow: inset 3px 0 0 var(--unread); }
+  a.row.mismatch.selected { background: var(--select); }
+  .mail-list.mismatch-only a.row:not(.mismatch) { display: none; }
+</style>{% endblock %}
 {% block body_class %}fill{% endblock %}
 {% block main_class %}fill{% endblock %}
 {% block sidebar_class %} collapsed{% endblock %}
@@ -24,7 +32,7 @@
 {% macro mail_row(e, extra="") %}
 {% set files = file_attachments(e.body_html, e.attachments) %}
 {% set chan = channels.channel_by_email.get(e.id, "unknown") %}
-<a class="row{{ extra }}{{ " unread" if not e.is_read }}" href="#email-{{ e.id }}"
+<a class="row{{ extra }}{{ " unread" if not e.is_read }}{{ " mismatch" if gold.get(e.id) and gold.get(e.id) != chan }}" href="#email-{{ e.id }}"
    data-email-id="{{ e.id }}" data-read="{{ 1 if e.is_read else 0 }}">
   <span class="row-top">
     <span class="row-from">{{ e.from_name | display_name(e.from_addr) }}</span>
@@ -36,6 +44,8 @@
 {% endmacro %}
 {% set email_total = shipment.emails | length %}
 {% set unread_total = shipment.emails | rejectattr("is_read") | list | length %}
+{% set mismatch = namespace(total=0) %}
+{% for e in shipment.emails %}{% if gold.get(e.id) and gold.get(e.id) != channels.channel_by_email.get(e.id, "unknown") %}{% set mismatch.total = mismatch.total + 1 %}{% endif %}{% endfor %}
 <div class="topbar">
   <a href="/" title="Về danh sách lô (u hoặc Esc)" aria-keyshortcuts="u Escape">&larr; All shipments</a>
   <h1>{{ shipment.code }}</h1>
@@ -52,8 +62,8 @@
   </form>
   <form id="gold-holdout" method="post" action="/shipments/{{ shipment.code | urlencode }}/gold/holdout">
     <input type="hidden" name="holdout" value="{{ 0 if holdout else 1 }}">
-    <label title="Giữ riêng shipment này để đo model chưa từng thấy"><input type="checkbox"
-      {%- if holdout %} checked{% endif %}> Giữ riêng</label>
+    <button type="submit" class="holdout-btn{{ ' active' if holdout }}" aria-pressed="{{ 'true' if holdout else 'false' }}"
+            title="{{ 'Đang giữ riêng: shipment này chỉ dùng để đo, không tự thêm vào bảng tra. Bấm để bỏ.' if holdout else 'Giữ riêng shipment này làm bài kiểm tra: không tự thêm vào bảng tra, chỉ dùng để đo độ đúng trên dữ liệu chưa từng thấy. Bấm trước khi duyệt.' }}">{{ 'Giữ riêng ✓' if holdout else 'Giữ riêng' }}</button>
   </form>
   <button type="button" id="mail-dark-toggle" aria-pressed="false"
           title="Đảo màu thân mail sang nền tối (ảnh cũng bị đảo màu)">Nền tối thân mail</button>
@@ -65,9 +75,13 @@
     <button type="button" class="channel-btn" data-channel="{{ tab.key }}"
             {%- if not tab.email_count %} disabled{% endif %}>
       {{ tab.label }} <span class="muted">({{ tab.email_count }})</span>
-      {%- if gold %} <span class="muted" title="Số email bạn đã duyệt là nhóm này (số trong ngoặc là nhóm code gán)">· bạn {{ gold.values() | select("equalto", tab.key) | list | length }}</span>{% endif %}
     </button>
     {% endfor %}
+    <button type="button" class="channel-btn" id="mismatch-toggle" aria-pressed="false"
+            title="Chỉ hiện email bạn gán khác nhóm code (hàng đánh dấu đỏ), để duyệt lại"
+            {%- if not mismatch.total %} disabled{% endif %}>
+      Lệch <span class="muted" id="mismatch-count">({{ mismatch.total }})</span>
+    </button>
   </span>
 </div>
 <div class="split">
@@ -108,7 +122,11 @@
             {% for party in gold_parties %}
             <option value="{{ party }}"{% if gold.get(e.id) == party %} selected{% endif %}>{{ party }}</option>
             {% endfor %}
-          </select></dd>
+          </select>
+            <div class="party-box" data-email-id="{{ e.id }}" data-unknown="{{ channels.unknown_by_email.get(e.id, []) | tojson | forceescape }}" role="status" aria-live="polite">
+              {%- if gold.get(e.id) and channels.unknown_by_email.get(e.id) %}
+              <button type="button" class="party-retry" title="Địa chỉ lạ: {{ channels.unknown_by_email[e.id] | join(', ') }}">Thêm địa chỉ lạ vào bảng tra</button>
+              {%- endif %}</div></dd>
           <div class="detail">
             {{ recipients("To", contacts(e.to_addrs, e.to_names)) }}
             {% if e.cc_addrs %}{{ recipients("Cc", contacts(e.cc_addrs, e.cc_names)) }}{% endif %}
@@ -164,17 +182,92 @@
         if (differs) mark.title = `Nhãn: ${select.value} · code: ${mark.dataset.codeGroup}`;
         else mark.removeAttribute("title");
       }
+      refreshMismatch(id, select.value);
       const progress = document.getElementById("gold-progress");
       const done = new Set([...document.querySelectorAll(".gold-select")].filter((s) => s.value).map((s) => s.dataset.emailId)).size;
       progress.textContent = `Đã duyệt ${done}/${progress.dataset.total}`;
+      if (select.value) syncParties(id);
     });
+  }
+  // Bảng tra nhóm (parties_edit_spec.md mục 3, 4): sau khi lưu nhãn, server tự thêm khóa lạ
+  // khi không mơ hồ (kèm Hoàn tác), hỏi từng khóa khi mơ hồ, chặn khi shipment giữ riêng.
+  const SHIPMENT = {{ shipment.code | tojson }};
+  const PARTIES = {{ gold_parties | tojson }};
+  const postForm = (path, fields) => fetch(`/shipments/${encodeURIComponent(SHIPMENT)}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams(fields),
+  });
+  const makeButton = (text, onClick) => {
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = text; b.addEventListener("click", onClick);
+    return b;
+  };
+  const describe = (e) => `${e.kind === "domain" ? "domain" : "địa chỉ"} ${e.value} \u2192 ${e.party}`;
+  const failure = async (res) => {
+    const body = await res.json().catch(() => ({}));
+    return typeof body.detail === "string" ? body.detail : `Lỗi ${res.status}`;
+  };
+  function showAdded(box, entry) {
+    box.replaceChildren();
+    const text = document.createElement("span");
+    text.textContent = `Đã thêm ${describe(entry)} `;
+    const undo = makeButton("Hoàn tác", async () => {
+      undo.disabled = true;
+      const res = await postForm("/parties/undo", entry).catch(() => null);
+      box.replaceChildren(document.createTextNode(
+        !res || !res.ok ? "Không hoàn tác được." : (await res.json()).removed ? `Đã hoàn tác ${describe(entry)}. Tải lại trang để cập nhật nhóm.` : "Mục này không còn trong bảng tra."));
+    });
+    box.append(text, undo);
+  }
+  // Địa chỉ thật trong email có khóa này (server chỉ nhận địa chỉ nằm trong From/To/Cc).
+  const sourceAddress = (emailId, entry) => {
+    const box = document.querySelector(`.party-box[data-email-id="${emailId}"]`);
+    const known = JSON.parse(box.dataset.unknown || "[]");
+    return known.find((a) => a.toLowerCase() === entry.value || a.toLowerCase().endsWith(`@${entry.value}`)) || entry.value;
+  };
+  function showAsk(box, emailId, entries) {
+    box.replaceChildren();
+    const intro = document.createElement("div");
+    intro.className = "muted";
+    intro.textContent = "Chưa rõ khóa nào thuộc nhóm nào. Chọn nhóm rồi bấm Thêm cho từng khóa:";
+    box.append(intro);
+    for (const entry of entries) {
+      const row = document.createElement("div");
+      const name = document.createElement("span");
+      name.textContent = `${entry.value} `;
+      const pick = document.createElement("select");
+      pick.setAttribute("aria-label", `Nhóm của ${entry.value}`);
+      for (const party of PARTIES) pick.add(new Option(party, party, false, party === entry.party));
+      const add = makeButton(`Thêm ${entry.kind === "domain" ? "domain" : "địa chỉ"}`, async () => {
+        add.disabled = true;
+        const res = await postForm("/parties", { email_id: emailId, address: sourceAddress(emailId, entry), party: pick.value }).catch(() => null);
+        if (res && res.ok) { row.replaceChildren(); showAdded(row, (await res.json()).entries[0]); return; }
+        add.disabled = false;
+        row.append(document.createTextNode(` ${res ? await failure(res) : "Không kết nối được."}`));
+      });
+      row.append(name, pick, add);
+      box.append(row);
+    }
+  }
+  async function syncParties(emailId) {
+    const box = document.querySelector(`.party-box[data-email-id="${emailId}"]`);
+    const res = await postForm("/parties/auto", { email_id: emailId }).catch(() => null);
+    if (!box) return;
+    if (!res || !res.ok) { box.textContent = res ? await failure(res) : "Không cập nhật được bảng tra."; return; }
+    const { status, entries } = await res.json();
+    if (status === "added") showAdded(box, entries[0]);
+    else if (status === "ask") showAsk(box, emailId, entries);
+    else if (status === "blocked") box.textContent = "Shipment giữ riêng: không thêm vào bảng tra";
+    else box.replaceChildren();
+  }
+  for (const retry of document.querySelectorAll(".party-retry")) {
+    retry.addEventListener("click", () => syncParties(retry.closest(".party-box").dataset.emailId));
   }
   document.getElementById("gold-accept").addEventListener("submit", (event) => {
     const count = event.currentTarget.dataset.count;
     if (!confirm(`Gán nhãn bằng nhóm code cho ${count} email chưa duyệt?`)) event.preventDefault();
   });
-  const holdoutForm = document.getElementById("gold-holdout");
-  holdoutForm.querySelector("input[type=checkbox]").addEventListener("change", () => holdoutForm.submit());
   // Mỗi email có một hàng ở danh sách theo ngày (`#by-day`, hàng chính) và có thể thêm một hàng
   // ở danh sách của tab nhóm (`.trow`); trạng thái chọn/đã đọc áp dụng cho cả hai.
   const allRows = [...document.querySelectorAll("a.row")];
@@ -235,7 +328,7 @@
 
   const byDay = document.getElementById("by-day");
   const tabLists = [...document.querySelectorAll(".by-tab")];
-  const channelButtons = [...document.querySelectorAll(".channel-btn")];
+  const channelButtons = [...document.querySelectorAll(".channel-btn[data-channel]")];
   function showChannel(name) {
     byDay.hidden = !!name;
     for (const list of tabLists) list.hidden = list.dataset.channel !== name;
@@ -246,5 +339,28 @@
     b.addEventListener("click", () =>
       showChannel(b.classList.contains("active") ? null : b.dataset.channel || null));
   }
+
+  // Nút "Lệch": chỉ giữ hàng có nhãn khác nhóm code, ở cả danh sách theo ngày và theo tab.
+  // Sửa nhãn cho khớp thì hàng biến mất ngay; hết email lệch thì nút tự tắt.
+  const mismatchToggle = document.getElementById("mismatch-toggle");
+  function setMismatchOnly(on) {
+    mismatchToggle.setAttribute("aria-pressed", String(on));
+    mismatchToggle.classList.toggle("active", on);
+    document.querySelector(".mail-list").classList.toggle("mismatch-only", on);
+    for (const day of document.querySelectorAll("details.day")) {
+      day.hidden = on && !day.querySelector("a.row.mismatch");
+    }
+  }
+  function refreshMismatch(emailId, label) {
+    const code = document.querySelector(`.gold-mark[data-email-id="${emailId}"]`)?.dataset.codeGroup;
+    for (const r of rowsOf(emailId)) r.classList.toggle("mismatch", !!label && label !== code);
+    const total = rows.filter((r) => r.classList.contains("mismatch")).length;
+    document.getElementById("mismatch-count").textContent = `(${total})`;
+    if (!total) setMismatchOnly(false);
+    else if (mismatchToggle.getAttribute("aria-pressed") === "true") setMismatchOnly(true);
+    mismatchToggle.disabled = total === 0;
+  }
+  mismatchToggle.addEventListener("click", () =>
+    setMismatchOnly(mismatchToggle.getAttribute("aria-pressed") !== "true"));
 </script>
 {% endblock %}

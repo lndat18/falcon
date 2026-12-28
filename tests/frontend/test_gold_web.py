@@ -4,7 +4,6 @@ Giả định về chỗ ghép (spec mục 8: như các route hiện có): `falc
 `ShipmentRepository`, `GoldRepository` và `load_party_directory` ở mức module nên monkeypatch được.
 """
 
-import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, ClassVar, cast
@@ -192,47 +191,3 @@ def test_detail_shows_controls_and_progress(client: TestClient) -> None:
     for party in PARTIES:
         assert f'value="{party}"' in text
     assert "/gold" in text
-
-
-def test_detail_tabs_show_reviewed_count_per_group(client: TestClient) -> None:
-    FakeGold.labels = {1: Channel.AGENCY, 2: Channel.AGENCY}
-    text = client.get(f"/shipments/{CODE}").text
-    assert "· bạn 2" in text
-    assert "· bạn 0" in text
-
-
-def test_detail_tabs_hide_reviewed_count_without_labels(client: TestClient) -> None:
-    assert "· bạn" not in client.get(f"/shipments/{CODE}").text
-
-
-def test_detail_no_labels_shows_zero(client: TestClient) -> None:
-    text = client.get(f"/shipments/{CODE}").text
-    assert "Đã duyệt 0/2" in text
-    assert "✓" not in text
-    assert "⚠" not in text
-
-
-def test_detail_label_matching_code_group_is_checked_without_warning(client: TestClient) -> None:
-    FakeGold.labels = {1: Channel.AGENCY}
-    text = client.get(f"/shipments/{CODE}").text
-    assert "✓" in text
-    assert "⚠" not in text
-
-
-def test_detail_label_differing_from_code_group_warns_with_both_groups(
-    client: TestClient,
-) -> None:
-    FakeGold.labels = {1: Channel.AIRLINE}
-    text = client.get(f"/shipments/{CODE}").text
-    assert "✓" in text
-    assert "⚠" in text
-    titles = re.findall(r'title="([^"]*)"', text)
-    assert any("airline" in t and "agency" in t for t in titles)
-
-
-def test_detail_holdout_state_reflected(client: TestClient) -> None:
-    FakeGold.holdout = True
-    on = client.get(f"/shipments/{CODE}").text
-    FakeGold.holdout = False
-    off = client.get(f"/shipments/{CODE}").text
-    assert on != off

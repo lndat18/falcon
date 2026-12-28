@@ -20,7 +20,7 @@ x-app: &app
     # Thư mục config (có parties.toml, nằm ngoài repo, xem parties.example.toml). Mount cả thư mục,
     # không mount riêng file: trình soạn thảo ghi lại file bằng inode mới thì mount file đơn lẻ
     # trỏ vào bản đã xóa (container không khởi động được, hoặc đọc bản cũ).
-    - ./config:/app/config:ro
+    - ./config:/app/config:ro  # web ghi đè thành ghi được (parties.toml); sync giữ :ro
   logging:
     driver: json-file
     options: {max-size: 10m, max-file: "3"}
@@ -63,6 +63,14 @@ services:
     <<: *app
     command: ["web", "--host", "0.0.0.0"]
     restart: unless-stopped
+    # Chạy bằng uid của người dùng máy host để ghi được config/ (thư mục của host, mode 755) và
+    # file ghi ra vẫn thuộc về họ, sửa tay được. Máy khác uid 1000 thì đặt FALCON_UID/FALCON_GID.
+    user: "${FALCON_UID:-1000}:${FALCON_GID:-1000}"
+    volumes:
+      # Ghi đè cả danh sách (YAML thay cả khối): liệt kê lại DATA_DIR. web ghi parties.toml
+      # khi user duyệt nhãn (parties_edit_spec.md), nên config không :ro.
+      - ${DATA_DIR_HOST:?Thêm DATA_DIR_HOST vào file .env}:/data
+      - ./config:/app/config
     ports:
       # Chỉ mở trên máy này: web chưa có đăng nhập.
       - "127.0.0.1:${WEB_PORT:-8000}:8000"

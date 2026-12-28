@@ -64,13 +64,14 @@ Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature
 
 - Sync IMAP → PostgreSQL mọi mail; web xem theo shipment, trang Unassigned, đánh dấu đã đọc.
 - Gán nhóm từng email bằng code (`group_email` + `config/parties.toml`), hiện ở tab trên web. Đọc thân thư thô (6 dòng đầu, để tìm lời chào), không dùng LLM.
-- Nhãn chuẩn và đo (bước 2, `backend/shipments/classification_eval_spec.md`): user chọn nhóm đúng từng email trên trang shipment (lưu trong PostgreSQL, bảng `email_gold_labels`, `gold_shipments`), nút "Đúng hết", ô "Giữ riêng" (hold-out), chip nhóm kèm số email bạn đã duyệt ("· bạn N"); `falcon parties eval [CODE] [--split all|dev|holdout]` in độ phủ, độ đúng, ma trận nhầm, email sai.
+- Nhãn chuẩn và đo (bước 2, `backend/shipments/classification_eval_spec.md`): user chọn nhóm đúng từng email trên trang shipment (lưu trong PostgreSQL, bảng `email_gold_labels`, `gold_shipments`), nút "Đúng hết", nút "Giữ riêng" (hold-out), nút "Lệch (N)" lọc và tô các email có nhãn khác nhóm code; `falcon parties eval [CODE] [--split all|dev|holdout]` in độ phủ, độ đúng, ma trận nhầm, email sai.
 - Làm sạch email cho input trích xuất (`agent/extraction/`).
+- Bổ sung bảng tra khi duyệt (`backend/shipments/parties_edit_spec.md`): chọn "Nhóm đúng" cho email có đúng một khóa lạ (domain, hoặc địa chỉ nếu domain công cộng) thì web tự ghi vào `config/parties.toml` (giữ comment, `tomlkit`, ghi nguyên tử, kèm comment ngày + mã shipment) và hiện "Hoàn tác"; từ hai khóa lạ hoặc nhóm `internal` thì hỏi từng khóa; shipment giữ riêng bị chặn. Container `web` ghi được `config/` (chạy với uid của host, `FALCON_UID`), `sync` chỉ đọc. Đổi code thì `./run.sh build` (`up` không build lại image). Số đo `parties eval` trên shipment dev lạc quan sau khi thêm; số đáng tin là hold-out.
 
 **Đang làm và việc kế tiếp** (số bước theo bảng "Mục tiêu dự án")
 
 - Bước 2, việc tiếp: user duyệt 5–10 shipment, chạy `falcon parties eval` lấy số đầu tiên. Đo trước khi có nhãn (2026-12-21): code gán `unknown` cho 83,7% email vì bảng tra mới có 8 domain/1 địa chỉ; 50 domain lạ phổ biến nhất phủ 82% lần xuất hiện, nên bổ sung bảng tra là việc lợi nhất.
-- Bước 3: chưa có spec.
+- Bước 3: chưa có spec (sẽ thay phần ghi file của `parties_edit.py` bằng bản ghi vào PostgreSQL).
 - Bước 4–5: spec `agent/classification/classification_spec_v3.md` (LLM phân loại từng email, header + thân mới + chữ ký một dòng, đọc lùi tối đa 3 email). Đã có code: `falcon parties input CODE` (in input cho LLM) và `falcon parties llm-eval` (đo trên gold, kết quả ghi `DATA_DIR/llm_eval/`). Chưa có số đo từ model thật; việc kế tiếp là chạy `llm-eval` và đọc kết quả. Duyệt email `uncertain` trên web: chưa có spec.
 - Bước 6: chưa có spec. Rubric chứa dấu hiệu chung, không ghi tên khách; lưu ngoài git (`DATA_DIR`).
 
@@ -96,7 +97,7 @@ src/falcon/
     config.py         # đọc .env, config/sync.toml
     storage/          # PostgreSQL, migration, file đính kèm
     ingestion/        # IMAP -> DB, mọi mail kể cả chưa có mã; header thread + backfill
-    shipments/        # truy vấn đọc; parties.py (bảng tra nhóm), threads.py (ghép chuỗi reply), gold.py + evaluation.py (nhãn chuẩn, đo)
+    shipments/        # truy vấn đọc; parties.py (bảng tra nhóm), parties_edit.py (thêm/xóa mục bảng tra), threads.py (ghép chuỗi reply), gold.py + evaluation.py (nhãn chuẩn, đo)
   frontend/           # web UI xem mail, tab theo nhóm (mỗi email một nhóm, xếp theo ngày)
   agent/
     extraction/       # làm sạch email, chữ ký, digest (threading_spec.md)

@@ -18,7 +18,24 @@ from psycopg_pool import ConnectionPool
 from falcon.backend import ShipmentRepository
 from falcon.backend.shipments import Channel, load_party_directory
 from falcon.backend.shipments.gold import GoldRepository
-from falcon.backend.shipments.models import INLINE_IMAGE_TYPES, ShipmentSummary, StoredAttachment
+from falcon.backend.shipments.models import (
+    INLINE_IMAGE_TYPES,
+    EmailView,
+    ShipmentDetail,
+    ShipmentSummary,
+    StoredAttachment,
+)
+from falcon.backend.shipments.parties import group_email
+from falcon.backend.shipments.parties_edit import (
+    AlreadyKnownError,
+    InvalidEntryError,
+    PartyEntry,
+    add_party_entry,
+    entry_for,
+    parties_path,
+    plan_auto_add,
+    remove_party_entry,
+)
 from falcon.backend.storage.attachments import attachment_path
 from falcon.frontend.channel_view import CONFLICT, UNKNOWN, build_channel_view
 from falcon.frontend.formatting import (
@@ -149,6 +166,40 @@ async def _form_value(request: Request, name: str) -> str | None:
     """
     values = parse_qs((await request.body()).decode("utf-8", "replace"), keep_blank_values=True)
     return values[name][0] if name in values else None
+
+
+def _party_from_form(value: str | None) -> Channel:
+    """Nhóm từ form; 422 nếu không thuộc 6 nhóm."""
+    if value not in _GOLD_VALUES:
+        raise HTTPException(status_code=422, detail="Nhóm không hợp lệ")
+    return Channel(value)
+
+
+def _find_email(emails: list[EmailView], raw_id: str | None) -> EmailView:
+    """Email của shipment theo `email_id` trong form; 422 nếu không phải số, 404 nếu không có."""
+    try:
+        email_id = int(raw_id or "")
+    except ValueError:
+        raise HTTPException(status_code=422, detail="email_id không hợp lệ") from None
+    for email in emails:
+        if email.id == email_id:
+            return email
+    raise HTTPException(status_code=404, detail="Email not found")
+
+
+def _unknown_in_order(email: EmailView, unknown: list[str]) -> list[str]:
+    """Địa chỉ lạ theo thứ tự xuất hiện trong From, To, Cc."""
+    wanted = set(unknown)
+    ordered: list[str] = []
+    for raw in (email.from_addr, *email.to_addrs, *email.cc_addrs):
+        address = raw.strip().lower()
+        if address in wanted and address not in ordered:
+            ordered.append(address)
+    return ordered
+
+
+def _entry_json(entry: PartyEntry) -> dict[str, str]:
+    return {"kind": entry.kind, "value": entry.value, "party": entry.party.value}
 
 
 def create_app(
@@ -289,6 +340,87 @@ def create_app(
             except LookupError:
                 raise HTTPException(status_code=404, detail="Shipment not found") from None
         return RedirectResponse(f"/shipments/{quote(code.upper())}", status_code=303)
+
+    def parties_unwritable(error: OSError) -> HTTPException:
+        return HTTPException(
+            status_code=503,
+            detail=f"Không ghi được file bảng tra {parties_path()}: {error.strerror}",
+        )
+
+    def load_shipment(conn: Connection[DictRow], code: str) -> ShipmentDetail:
+        detail = ShipmentRepository(conn).get_shipment_detail(code)
+        if detail is None:
+            raise HTTPException(status_code=404, detail="Shipment not found")
+        return detail
+
+    @app.post("/shipments/{code}/parties/auto")
+    async def auto_add_party(request: Request, code: str) -> JSONResponse:
+        raw_id = await _form_value(request, "email_id")
+        with pool.connection() as conn:
+            detail = load_shipment(conn, code)
+            email = _find_email(detail.emails, raw_id)
+            gold = GoldRepository(conn)
+            party = gold.get_labels(detail.code).get(email.id)
+            holdout = gold.is_holdout(detail.code)
+        if party is None:
+            raise HTTPException(status_code=409, detail="Email chưa có nhãn")
+        if holdout:
+            return JSONResponse({"status": "blocked", "entries": []})
+        unknown = group_email(email, load_party_directory()).unknown_addresses
+        plan = plan_auto_add(_unknown_in_order(email, unknown), party)
+        if plan.status == "add":
+            try:
+                add_party_entry(plan.entries[0], note=f"{date.today():%Y-%m-%d} {detail.code}")
+            except AlreadyKnownError:  # request khác (hoặc sửa tay) vừa thêm
+                return JSONResponse({"status": "none", "entries": []})
+            except OSError as error:
+                raise parties_unwritable(error) from None
+        status = {"none": "none", "add": "added", "ask": "ask"}[plan.status]
+        return JSONResponse({"status": status, "entries": [_entry_json(e) for e in plan.entries]})
+
+    @app.post("/shipments/{code}/parties")
+    async def add_party(request: Request, code: str) -> JSONResponse:
+        raw_id = await _form_value(request, "email_id")
+        address = await _form_value(request, "address")
+        party = _party_from_form(await _form_value(request, "party"))
+        with pool.connection() as conn:
+            detail = load_shipment(conn, code)
+            email = _find_email(detail.emails, raw_id)
+            holdout = GoldRepository(conn).is_holdout(detail.code)
+        try:
+            entry = entry_for(address or "", party)
+        except InvalidEntryError as error:
+            raise HTTPException(status_code=422, detail=str(error)) from None
+        in_email = {a.strip().lower() for a in (email.from_addr, *email.to_addrs, *email.cc_addrs)}
+        if (address or "").strip().lower() not in in_email:
+            raise HTTPException(status_code=422, detail="Địa chỉ không có trong email này")
+        if holdout:
+            raise HTTPException(
+                status_code=409, detail="Shipment giữ riêng: không thêm vào bảng tra"
+            )
+        try:
+            add_party_entry(entry, note=f"{date.today():%Y-%m-%d} {detail.code}")
+        except AlreadyKnownError as error:
+            raise HTTPException(status_code=409, detail=str(error)) from None
+        except OSError as error:
+            raise parties_unwritable(error) from None
+        return JSONResponse({"status": "added", "entries": [_entry_json(entry)]})
+
+    @app.post("/shipments/{code}/parties/undo")
+    async def undo_party(request: Request, code: str) -> JSONResponse:
+        kind = await _form_value(request, "kind")
+        value = await _form_value(request, "value")
+        party = _party_from_form(await _form_value(request, "party"))
+        if kind not in ("domain", "address") or not (value or "").strip():
+            raise HTTPException(status_code=422, detail="kind/value không hợp lệ")
+        entry = PartyEntry.model_validate({"kind": kind, "value": value, "party": party})
+        with pool.connection() as conn:
+            load_shipment(conn, code)
+        try:
+            removed = remove_party_entry(entry)
+        except OSError as error:
+            raise parties_unwritable(error) from None
+        return JSONResponse({"removed": removed})
 
     @app.get("/unassigned", response_class=HTMLResponse)
     def list_unassigned(request: Request, q: str = Query(default="", max_length=64)) -> Response:

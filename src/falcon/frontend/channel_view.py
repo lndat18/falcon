@@ -45,6 +45,9 @@ class ChannelView(BaseModel):
 
     tabs: list[ChannelTab]
     channel_by_email: dict[int, str]
+    unknown_by_email: dict[int, list[str]] = Field(
+        default_factory=dict, description="Địa chỉ lạ của từng email (chỉ email có địa chỉ lạ)."
+    )
 
 
 def group_key(group: EmailGroup) -> str:
@@ -61,22 +64,28 @@ def build_channel_view(emails: list[EmailView], directory: PartyDirectory) -> Ch
 
     Returns:
         Tab cho 6 nhóm (luôn có) cùng `unknown`/`conflict` (chỉ khi có email), và nhóm của
-        từng email. Email trong tab xếp mới → cũ.
+        từng email, địa chỉ lạ của từng email. Email trong tab xếp mới → cũ.
 
     """
     by_key: dict[str, list[EmailView]] = {key: [] for key, _ in (*GROUP_TABS, *OPTIONAL_TABS)}
     channel_by_email: dict[int, str] = {}
+    unknown_by_email: dict[int, list[str]] = {}
     for email in sorted(emails, key=_email_key, reverse=True):
-        key = group_key(group_email(email, directory))
+        group = group_email(email, directory)
+        key = group_key(group)
         by_key[key].append(email)
         channel_by_email[email.id] = key
+        if group.unknown_addresses:
+            unknown_by_email[email.id] = group.unknown_addresses
     tabs = [ChannelTab(key=key, label=label, emails=by_key[key]) for key, label in GROUP_TABS]
     tabs += [
         ChannelTab(key=key, label=label, emails=by_key[key])
         for key, label in OPTIONAL_TABS
         if by_key[key]
     ]
-    return ChannelView(tabs=tabs, channel_by_email=channel_by_email)
+    return ChannelView(
+        tabs=tabs, channel_by_email=channel_by_email, unknown_by_email=unknown_by_email
+    )
 
 
 def _email_key(email: EmailView) -> tuple[datetime, int]:
