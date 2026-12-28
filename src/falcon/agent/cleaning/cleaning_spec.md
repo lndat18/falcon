@@ -32,11 +32,12 @@ thân thư → bỏ mã ảnh → cắt thư cũ → tách khối chữ ký (cod
 **4.1. Mã ảnh.** Bỏ mọi `[cid:...]` và `[image: ...]`. Dòng chỉ còn khoảng trắng thì coi là dòng trống. Làm trước
 mọi bước khác.
 
-**4.2. Cắt thư cũ.** `split_reply` nhận thêm mẫu webmail: dòng `Sender:` mà trong 5 dòng sau có `Send Time:`. Các
+**4.2. Cắt thư cũ.** Dòng `-------- Original Message --------` có chữ dính liền phía sau (vd. `From: ...`) vẫn là điểm cắt. `split_reply` nhận thêm mẫu webmail: dòng `Sender:` mà trong 5 dòng sau có `Send Time:`. Các
 mẫu đang có giữ nguyên.
 
 **4.3. Khuyến cáo.** Bỏ đoạn khuyến cáo đã biết (cảnh báo đổi tài khoản ngân hàng, điều khoản dịch vụ, thông báo
-bảo mật) và dòng kẻ toàn `*`, `-`, `=`.
+bảo mật), thông báo nghỉ lễ của Baylink ("Our office will be closed ... in observance of ..."), khuyến cáo mua bảo hiểm
+("We highly recommend you/your customer to purchase cargo insurance") và dòng kẻ toàn `*`, `-`, `=`.
 
 **4.4. Tách khối chữ ký.**
 
@@ -46,7 +47,11 @@ bảo mật) và dòng kẻ toàn `*`, `-`, `=`.
   giữ nguyên, để "Thanks." giữa thư không làm mất nội dung.
 - Dòng phía sau có số đo, cân nặng, số tiền hoặc giờ hẹn, hoặc bắt đầu bằng `P.S`,
   kết thúc bằng `?`, hoặc có chữ `please`/`pls`/`kindly`, được giữ trong thân.
-- Không có câu chào kết thì dùng cách tìm dòng cuối lặp lại như hiện nay.
+- Không có câu chào kết thì dùng cách tìm dòng cuối lặp lại như hiện nay, với cùng điều kiện: khối phải có dấu hiệu
+  chữ ký, dòng nội dung (số đo, tiền, giờ, `?`, please...) ở lại thân.
+- **Không bao giờ cắt hết nội dung:** nếu cắt xong thân rỗng nhưng phía trước câu chào không có gì vì lý do cả thư
+  lặp lại (cách tìm dòng lặp) thì không cắt. Khối dài hơn 40 dòng không trống thì không cắt (đó là nội dung, không
+  phải chữ ký).
 
 ## 5. Phần LLM
 
