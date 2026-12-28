@@ -55,6 +55,8 @@ bảo mật), thông báo nghỉ lễ của Baylink ("Our office will be closed 
 Cũng bỏ: khuyến cáo mở đầu "The information contained in this email/e-mail ...", lời mời đánh giá dịch vụ
 ("Has anyone from <công ty> impressed you ..."). Câu mở đầu vẫn nhận ra khi có `*` đứng trước (`*** All services
 ...`). Lịch nghỉ lễ của bên ngoài được giữ (ảnh hưởng lịch lấy hàng).
+Cũng bỏ đoạn đuôi quảng cáo: "Any shipments destined to the following countries ..." và dòng "Member of ...
+Network ..." (hiệp hội logistics).
 
 **4.4. Tách khối chữ ký.**
 
@@ -131,7 +133,7 @@ class SignatureFields(BaseModel):  # name, company, address, phone: str | None =
   các dòng ở mục 1 nối bằng `\n`: tên, `Email: <from_addr>`, công ty, địa chỉ, `Tel: <điện thoại>`; khoảng trắng và
   xuống dòng trong một trường gộp thành một dấu cách; bỏ dòng của trường trống. Tên lấy `fields.name`; không có thì
   lấy tên header; header cũng không có (rỗng hoặc là địa chỉ email) thì dựng từ phần trước `@`. `fields` là `None`
-  hoặc không có `company`, `address`, `phone` nào thì trả chuỗi rỗng: nơi gọi giữ nguyên khối.
+  hoặc mọi trường đều trống thì trả chuỗi rỗng (chỉ rút được tên cũng rút gọn còn tên và email): nơi gọi giữ nguyên khối.
 
 **`agent/cleaning/signature_llm.py`**
 
