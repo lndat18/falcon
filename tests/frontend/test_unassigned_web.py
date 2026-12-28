@@ -1,4 +1,5 @@
-"""Test web `/unassigned` và `/unassigned/{id}` (`unassigned_spec.md` mục 7, 9)."""
+"""Test web `/unassigned` và `/unassigned/{id}` (`unassigned_spec.md` mục 7, 9;
+`weekly_spec.md` mục 2, 6 thay phần gom theo ngày và giới hạn 500)."""
 
 import re
 import time
@@ -21,8 +22,9 @@ from falcon.backend.shipments.models import (
     SyncStatus,
     UnassignedList,
     UnassignedSummary,
+    WeekStats,
 )
-from falcon.frontend.app import create_app
+from falcon.frontend.app import UNASSIGNED_LIMIT, create_app
 from falcon.frontend.formatting import group_emails_by_day
 
 XSS = "<script>alert(1)</script>"
@@ -63,6 +65,9 @@ class FakeRepo:
 
     def list_shipments(self, query: str | None = None) -> list[ShipmentSummary]:
         return []
+
+    def week_stats(self, start: datetime, end: datetime) -> WeekStats:
+        return WeekStats(new_shipments=0, active_shipments=0, emails=0, unassigned=0)
 
     def get_sync_status(self) -> SyncStatus | None:
         return None
@@ -183,18 +188,19 @@ def test_list_marks_unread_rows(client: TestClient) -> None:
 
 
 def test_list_passes_query_and_default_limit(client: TestClient) -> None:
-    """Mục 7: `?q=` chuyển cho repo, limit mặc định 500."""
+    """Mục 7 + `weekly_spec.md` mục 3: `?q=` chuyển cho repo, limit 5000."""
     client.get("/unassigned", params={"q": "abc"})
 
-    assert FakeRepo.last_list_args == ("abc", 500)
+    assert UNASSIGNED_LIMIT == 5000
+    assert FakeRepo.last_list_args == ("abc", 5000)
 
 
 def test_list_shows_truncation_notice(client: TestClient) -> None:
-    """Mục 7: vượt giới hạn thì hiện "Showing newest 500 of N"."""
+    """`weekly_spec.md` mục 6: tổng vượt giới hạn thì hiện "Showing newest 5000 of N"."""
     FakeRepo.items = [_summary(1)]
-    FakeRepo.total = 1234
+    FakeRepo.total = 6000
 
-    assert "Showing newest 500 of 1234" in client.get("/unassigned").text
+    assert "Showing newest 5000 of 6000" in client.get("/unassigned").text
 
 
 def test_list_no_truncation_notice_when_under_limit(client: TestClient) -> None:
@@ -417,7 +423,7 @@ def test_mark_all_post_query_over_64_chars_is_rejected(client: TestClient) -> No
     assert FakeRepo.marked_queries == []
 
 
-# --- Bổ sung: nhóm theo ngày ---
+# --- nhóm theo tuần (`weekly_spec.md` mục 2, 6) ---
 
 
 def _local_noon(day: date) -> datetime:
@@ -515,93 +521,114 @@ def test_group_by_day_accepts_unassigned_summary() -> None:
     assert [[e.id for e in g.emails] for g in groups] == [[6, 5, 4], [3], [2], [1]]
 
 
-def test_list_groups_rows_by_day(client: TestClient) -> None:
-    """Bổ sung nhóm theo ngày: mỗi nhóm một `tbody.day`, giữ thứ tự, mọi mail nằm trong nhóm."""
-    FakeRepo.items = [
-        _summary(4, sent_at=_local_noon(date(2020, 3, 5))),
-        _summary(3, sent_at=_local_noon(date(2020, 3, 5))),
-        _summary(2, sent_at=_local_noon(date(2020, 3, 4))),
+def _week_items() -> list[UnassignedSummary]:
+    """Hai tuần cũ cố định và một mail thiếu ngày."""
+    return [
+        _summary(4, sent_at=_local_noon(date(2020, 3, 8))),  # Chủ nhật
+        _summary(3, sent_at=_local_noon(date(2020, 3, 2))),  # thứ Hai cùng tuần
+        _summary(2, sent_at=_local_noon(date(2020, 3, 1))),
         _summary(1, sent_at=None),
     ]
+
+
+def test_list_groups_rows_by_week(client: TestClient) -> None:
+    """Mục 2, 6: mỗi tuần một `tbody.day`, giữ thứ tự, mọi mail nằm trong nhóm."""
+    FakeRepo.items = _week_items()
 
     table = _day_table(client.get("/unassigned").text)
 
     assert [_label(d) for d in table.days] == [
-        "05/03/2020 (2 messages)",
-        "04/03/2020 (1 message)",
-        "No date (1 message)",
+        "Week 02/03/2020 – 08/03/2020 (2 emails)",
+        "Week 24/02/2020 – 01/03/2020 (1 email)",
+        "No date (1 email)",
     ]
     assert [_ids(d) for d in table.days] == [[4, 3], [2], [1]]
     assert table.links_outside_days == []
 
 
-def test_list_day_header_is_expanded_toggle_button(client: TestClient) -> None:
-    """Bổ sung nhóm theo ngày: hàng đầu chứa nút `type="button"` `aria-expanded="true"`."""
-    FakeRepo.items = [
-        _summary(2, sent_at=_local_noon(date(2020, 3, 5))),
-        _summary(1, sent_at=_local_noon(date(2020, 3, 4))),
-    ]
+def test_list_week_header_is_toggle_button_first_open(client: TestClient) -> None:
+    """Mục 2: nút `type="button"`; không có tuần gần đây thì chỉ mở nhóm đầu."""
+    FakeRepo.items = _week_items()
 
     days = _day_table(client.get("/unassigned").text).days
 
-    assert len(days) == 2
+    expanded = []
     for day in days:
         assert day[0]["ids"] == []
         [button] = day[0]["buttons"]
         assert button.get("type") == "button"
-        assert button.get("aria-expanded") == "true"
+        expanded.append(button.get("aria-expanded"))
+    assert expanded == ["true", "false", "false"]
 
 
-def test_list_labels_today_and_yesterday(client: TestClient) -> None:
-    """Bổ sung nhóm theo ngày: nhãn Today/Yesterday theo ngày local hiện tại."""
+def test_list_with_query_opens_every_week(client: TestClient) -> None:
+    """Mục 2: đang lọc bằng `q` thì mở hết."""
+    FakeRepo.items = _week_items()
+
+    days = _day_table(client.get("/unassigned", params={"q": "subject"}).text).days
+
+    assert [d[0]["buttons"][0].get("aria-expanded") for d in days] == ["true"] * 3
+
+
+def test_list_labels_this_week_and_last_week(client: TestClient) -> None:
+    """Mục 2: nhãn This week/Last week theo ngày local hiện tại, cả hai mở sẵn."""
     while True:
         today = date.today()
+        monday = today - timedelta(days=today.weekday())
         FakeRepo.items = [
-            _summary(2, sent_at=_local_noon(today)),
-            _summary(1, sent_at=_local_noon(today - timedelta(days=1))),
+            _summary(3, sent_at=_local_noon(today)),
+            _summary(2, sent_at=_local_noon(monday - timedelta(days=1))),
+            _summary(1, sent_at=_local_noon(date(2020, 3, 5))),
         ]
         page = client.get("/unassigned").text
         if date.today() == today:  # chạy lại nếu vừa qua nửa đêm
             break
 
-    assert [_label(d) for d in _day_table(page).days] == [
-        "Today (1 message)",
-        "Yesterday (1 message)",
+    last = monday - timedelta(days=7)
+    days = _day_table(page).days
+    assert [_label(d) for d in days] == [
+        f"This week · {monday:%d/%m} – {monday + timedelta(days=6):%d/%m} (1 email)",
+        f"Last week · {last:%d/%m} – {last + timedelta(days=6):%d/%m} (1 email)",
+        "Week 02/03/2020 – 08/03/2020 (1 email)",
     ]
+    assert [d[0]["buttons"][0].get("aria-expanded") for d in days] == ["true", "true", "false"]
 
 
-def test_list_groups_by_local_date(client: TestClient, vietnam_tz: None) -> None:
-    """Bổ sung nhóm theo ngày: ngày tính theo giờ local, không theo UTC."""
+def test_list_groups_by_local_week(client: TestClient, vietnam_tz: None) -> None:
+    """Mục 2: tuần tính theo giờ local, không theo UTC."""
     FakeRepo.items = [
-        _summary(2, sent_at=datetime(2020, 3, 4, 20, 0, tzinfo=UTC)),  # 05/03 giờ local
-        _summary(1, sent_at=datetime(2020, 3, 4, 10, 0, tzinfo=UTC)),  # 04/03 giờ local
+        _summary(2, sent_at=datetime(2020, 3, 1, 20, 0, tzinfo=UTC)),  # thứ Hai 02/03 giờ local
+        _summary(1, sent_at=datetime(2020, 3, 1, 10, 0, tzinfo=UTC)),  # Chủ nhật 01/03
     ]
-
-    days = _day_table(client.get("/unassigned").text).days
-
-    assert [_label(d) for d in days] == ["05/03/2020 (1 message)", "04/03/2020 (1 message)"]
-
-
-def test_list_truncated_marks_last_group_with_plus(client: TestClient) -> None:
-    """Bổ sung nhóm theo ngày: danh sách bị cắt thì chỉ số của nhóm cuối có dấu `+`."""
-    FakeRepo.items = [
-        _summary(4, sent_at=_local_noon(date(2020, 3, 5))),
-        _summary(3, sent_at=_local_noon(date(2020, 3, 5))),
-        _summary(2, sent_at=_local_noon(date(2020, 3, 4))),
-        _summary(1, sent_at=_local_noon(date(2020, 3, 4))),
-    ]
-    FakeRepo.total = 1234
 
     days = _day_table(client.get("/unassigned").text).days
 
     assert [_label(d) for d in days] == [
-        "05/03/2020 (2 messages)",
-        "04/03/2020 (2+ messages)",
+        "Week 02/03/2020 – 08/03/2020 (1 email)",
+        "Week 24/02/2020 – 01/03/2020 (1 email)",
+    ]
+
+
+def test_list_truncated_marks_last_group_with_plus(client: TestClient) -> None:
+    """Mục 6: tổng vượt giới hạn thì tuần cuối ghi `(2+ emails)`."""
+    FakeRepo.items = [
+        _summary(4, sent_at=_local_noon(date(2020, 3, 5))),
+        _summary(3, sent_at=_local_noon(date(2020, 3, 5))),
+        _summary(2, sent_at=_local_noon(date(2020, 2, 27))),
+        _summary(1, sent_at=_local_noon(date(2020, 2, 27))),
+    ]
+    FakeRepo.total = 6000
+
+    days = _day_table(client.get("/unassigned").text).days
+
+    assert [_label(d) for d in days] == [
+        "Week 02/03/2020 – 08/03/2020 (2 emails)",
+        "Week 24/02/2020 – 01/03/2020 (2+ emails)",
     ]
 
 
 def test_list_not_truncated_has_no_plus(client: TestClient) -> None:
-    """Bổ sung nhóm theo ngày: `total` bằng số dòng hiển thị thì không có dấu `+`."""
+    """Mục 6: `total` bằng số dòng hiển thị thì không có dấu `+`."""
     FakeRepo.items = [
         _summary(2, sent_at=_local_noon(date(2020, 3, 4))),
         _summary(1, sent_at=_local_noon(date(2020, 3, 4))),
@@ -610,7 +637,7 @@ def test_list_not_truncated_has_no_plus(client: TestClient) -> None:
 
     days = _day_table(client.get("/unassigned").text).days
 
-    assert [_label(d) for d in days] == ["04/03/2020 (2 messages)"]
+    assert [_label(d) for d in days] == ["Week 02/03/2020 – 08/03/2020 (2 emails)"]
 
 
 @pytest.mark.parametrize(
@@ -628,3 +655,234 @@ def test_list_empty_has_message_and_no_groups(
 
     assert message in page
     assert _day_table(page).days == []
+
+
+# --- lọc theo loại (`weekly_spec.md` mục 4, 6) ---
+
+
+class _KindPage(HTMLParser):
+    """Thu các link `channel-btn`, form lọc và link `Clear filter`."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.buttons: list[dict[str, Any]] = []
+        self.links: list[dict[str, Any]] = []
+        self.search_inputs: dict[str, str] = {}
+        self._link: dict[str, Any] | None = None
+        self._in_search = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "a":
+            self._link = {**values, "text": ""}
+            self.links.append(self._link)
+            if "channel-btn" in (values.get("class") or "").split():
+                self.buttons.append(self._link)
+        elif tag == "form" and "search" in (values.get("class") or "").split():
+            self._in_search = True
+        elif tag == "input" and self._in_search and values.get("name"):
+            self.search_inputs[values["name"] or ""] = values.get("value") or ""
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "a":
+            self._link = None
+        elif tag == "form":
+            self._in_search = False
+
+    def handle_data(self, data: str) -> None:
+        if self._link is not None:
+            self._link["text"] += data
+
+
+def _kind_page(page: str) -> _KindPage:
+    parser = _KindPage()
+    parser.feed(page)
+    return parser
+
+
+def _button_counts(page: str) -> list[tuple[str, int]]:
+    result = []
+    for button in _kind_page(page).buttons:
+        match = re.fullmatch(r"(.*?)\s*\(?(\d+)\)?", " ".join(button["text"].split()))
+        assert match is not None, button["text"]
+        result.append((match[1], int(match[2])))
+    return result
+
+
+def _params(href: str) -> dict[str, list[str]]:
+    assert urlsplit(href).path == "/unassigned"
+    return parse_qs(urlsplit(href).query)
+
+
+def _current(page: str) -> list[str]:
+    return [
+        " ".join(b["text"].split()).rstrip("()0123456789 ")
+        for b in _kind_page(page).buttons
+        if b.get("aria-current") == "true"
+    ]
+
+
+_SUBJECTS = {
+    7: "hello",
+    6: "Automatic reply: hi",
+    5: "Your verification code",
+    4: "Invoice 12",
+    3: "Status message",
+    2: "999-12345678",
+    1: "999 87654321",
+}
+
+
+def _all_kinds() -> list[UnassignedSummary]:
+    return [
+        _summary(i, subject=s, sent_at=_local_noon(date(2020, 3, 5))) for i, s in _SUBJECTS.items()
+    ]
+
+
+def test_kind_buttons_order_and_counts(client: TestClient) -> None:
+    """Mục 4, 6: nút theo thứ tự cố định, kèm số email đã nạp; All đang chọn."""
+    FakeRepo.items = _all_kinds()
+
+    page = client.get("/unassigned").text
+
+    assert _button_counts(page) == [
+        ("All", 7),
+        ("MAWB", 2),
+        ("Trucking", 1),
+        ("Invoice", 1),
+        ("Verification code", 1),
+        ("Out of office", 1),
+        ("Other", 1),
+    ]
+    assert _current(page) == ["All"]
+
+
+def test_kind_with_no_email_is_not_shown(client: TestClient) -> None:
+    """Mục 6: loại 0 email thì không hiện."""
+    FakeRepo.items = [_summary(2, subject="Invoice 1"), _summary(1, subject="Invoice 2")]
+
+    assert _button_counts(client.get("/unassigned").text) == [("All", 2), ("Invoice", 2)]
+
+
+def test_selected_kind_with_no_email_is_shown(client: TestClient) -> None:
+    """Mục 6: loại đang chọn vẫn hiện dù 0 email."""
+    FakeRepo.items = [_summary(1, subject="Invoice 1")]
+
+    page = client.get("/unassigned", params={"kind": "mawb"}).text
+
+    assert _button_counts(page) == [("All", 1), ("MAWB", 0), ("Invoice", 1)]
+    assert _current(page) == ["MAWB"]
+    assert _day_table(page).days == []
+
+
+@pytest.mark.parametrize(
+    ("kind", "ids"),
+    [
+        ("mawb", [2, 1]),
+        ("trucking", [3]),
+        ("invoice", [4]),
+        ("verification", [5]),
+        ("out_of_office", [6]),
+        ("other", [7]),
+        ("", [7, 6, 5, 4, 3, 2, 1]),
+    ],
+)
+def test_kind_filters_rows(client: TestClient, kind: str, ids: list[int]) -> None:
+    """Mục 6: `kind` lọc hàng và số đếm của tuần; `kind` rỗng là tất cả; mở hết."""
+    FakeRepo.items = _all_kinds()
+
+    resp = client.get("/unassigned", params={"kind": kind})
+
+    assert resp.status_code == 200
+    [day] = _day_table(resp.text).days
+    assert _ids(day) == ids
+    assert _label(day).endswith(f"({len(ids)} email{'' if len(ids) == 1 else 's'})")
+    assert FakeRepo.last_list_args is not None
+    assert FakeRepo.last_list_args[1] == 5000
+
+
+def test_kind_keeps_all_counts_and_marks_current(client: TestClient) -> None:
+    """Mục 6: chọn một loại không đổi số trên các nút."""
+    FakeRepo.items = _all_kinds()
+    everything = _button_counts(client.get("/unassigned").text)
+
+    page = client.get("/unassigned", params={"kind": "invoice"}).text
+
+    assert _button_counts(page) == everything
+    assert _current(page) == ["Invoice"]
+
+
+def test_kind_opens_every_week(client: TestClient) -> None:
+    """Mục 2: đang lọc bằng `kind` thì mở hết."""
+    FakeRepo.items = [
+        _summary(2, subject="Invoice", sent_at=_local_noon(date(2020, 3, 12))),
+        _summary(1, subject="Invoice", sent_at=_local_noon(date(2020, 3, 5))),
+    ]
+
+    days = _day_table(client.get("/unassigned", params={"kind": "invoice"}).text).days
+
+    assert [d[0]["buttons"][0].get("aria-expanded") for d in days] == ["true", "true"]
+
+
+@pytest.mark.parametrize("kind", ["bogus", "MAWB "])
+def test_unknown_kind_is_422(client: TestClient, kind: str) -> None:
+    """Mục 6: giá trị lạ trả 422."""
+    assert client.get("/unassigned", params={"kind": kind}).status_code == 422
+
+
+@pytest.mark.parametrize("params", [{}, {"kind": "invoice"}])
+def test_kind_buttons_keep_query(client: TestClient, params: dict[str, str]) -> None:
+    """Mục 6: link nút giữ `q` (mã hóa URL); nút All không có `kind`."""
+    FakeRepo.items = _all_kinds()
+    query = "a b&c=d#é"
+
+    page = client.get("/unassigned", params={"q": query, **params}).text
+
+    hrefs = [_params(b.get("href") or "") for b in _kind_page(page).buttons]
+    kinds = ["mawb", "trucking", "invoice", "verification", "out_of_office", "other"]
+    assert hrefs == [{"q": [query]}, *({"q": [query], "kind": [k]} for k in kinds)]
+
+
+def test_filter_form_keeps_selected_kind(client: TestClient) -> None:
+    """Mục 6: form lọc giữ `kind` đang chọn."""
+    page = client.get("/unassigned", params={"kind": "mawb"}).text
+
+    assert _kind_page(page).search_inputs["kind"] == "mawb"
+
+
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [({"q": "x"}, {}), ({"q": "x", "kind": "mawb"}, {"kind": ["mawb"]})],
+)
+def test_clear_filter_drops_query_keeps_kind(
+    client: TestClient, params: dict[str, str], expected: dict[str, list[str]]
+) -> None:
+    """Mục 6: `Clear filter` bỏ `q`, giữ `kind`."""
+    page = client.get("/unassigned", params=params).text
+
+    [link] = [a for a in _kind_page(page).links if a["text"].strip() == "Clear filter"]
+    assert _params(link.get("href") or "") == expected
+
+
+def test_kind_count_line(client: TestClient) -> None:
+    """Mục 6: có `kind` thì dòng đếm là `N of M emails without a shipment code`."""
+    FakeRepo.items = _all_kinds()
+
+    filtered = client.get("/unassigned", params={"kind": "mawb"}).text
+    everything = client.get("/unassigned").text
+
+    assert "2 of 7 emails without a shipment code" in " ".join(filtered.split())
+    assert "7 emails without a shipment code" in " ".join(everything.split())
+    assert "of 7 emails" not in " ".join(everything.split())
+
+
+def test_kind_hides_mark_all(client: TestClient) -> None:
+    """Mục 6: có `kind` thì ẩn nút đánh dấu đã đọc."""
+    FakeRepo.items = [_summary(1, subject="Invoice", is_read=False)]
+    FakeRepo.unread_total = 1
+
+    page = client.get("/unassigned", params={"kind": "invoice"}).text
+
+    parser = _MarkAllForm()
+    parser.feed(page)
+    assert all("hidden" in form for form in parser.forms)
