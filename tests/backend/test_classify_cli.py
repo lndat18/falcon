@@ -5,6 +5,7 @@
 """
 
 import asyncio
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -171,7 +172,8 @@ def test_run_requires_rubric(env: Env) -> None:
     """Mục 8: `--rubric` bắt buộc, không tự lấy bản mới nhất."""
     result = run("run")
     assert result.exit_code == 2
-    assert "--rubric" in result.output
+    # CI (GITHUB_ACTIONS) ép rich in màu, mã ANSI cắt rời "--rubric".
+    assert "--rubric" in re.sub(r"\x1b\[[0-9;]*m", "", result.output)
     assert env.runs == []
 
 
