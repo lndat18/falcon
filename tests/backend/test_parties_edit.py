@@ -11,6 +11,9 @@ import tomllib
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
+
+from falcon.backend.shipments.parties import Channel, load_party_directory
 from falcon.backend.shipments.parties_edit import (
     PUBLIC_EMAIL_DOMAINS,
     AlreadyKnownError,
@@ -23,9 +26,6 @@ from falcon.backend.shipments.parties_edit import (
     plan_auto_add,
     remove_party_entry,
 )
-from pydantic import ValidationError
-
-from falcon.backend.shipments.parties import Channel, load_party_directory
 
 SAMPLE = """\
 # Bên gửi hàng và kho/3PL của họ
