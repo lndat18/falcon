@@ -94,7 +94,7 @@ bảo mật), thông báo nghỉ lễ của Baylink ("Our office will be closed 
 
 ## 8. Ngoài phạm vi
 
-Đọc nội dung file đính kèm; trích xuất thông tin lô hàng; hiển thị bản đã làm sạch trên web.
+Đọc nội dung file đính kèm; trích xuất thông tin lô hàng.
 
 ## 9. Giao diện mã
 
@@ -149,3 +149,16 @@ Có chữ ký rút gọn thì in một dòng `--` rồi các dòng đó; không 
 **Cùng một input khi đo và khi chạy.** `classify run`, `parties input`, `parties llm-eval` và `rubric distill` đều đọc
 `email_signatures` và truyền `signatures=` vào `build_email_blocks`. `run_jobs` nhận `signatures=` (tùy chọn) và truyền
 tiếp tới `classify_email`. `parties input`, `llm-eval`, `distill` chỉ đọc, không gọi model để rút thêm.
+
+## 10. Xem trên web
+
+Trang shipment, khung đọc của mỗi email, ngay trước thân thư: `<details class="cleaned">` mặc định đóng, tiêu đề
+`Bản đã làm sạch`, bên trong `<pre>` là đúng nội dung khối model nhận (`EmailBlock.text`, gồm header, tên file, phần
+mới, chữ ký). Nội dung được escape như văn bản thường. Ô tìm email không tính chữ trong mục này.
+
+- `create_app(pool, data_dir, sync_interval_seconds=300, cleaned_texts=None)`;
+  `cleaned_texts: Callable[[Connection[DictRow], list[EmailView]], Mapping[int, str]] | None`, khóa là `email_id`.
+  `frontend` không import `agent`.
+- `None`, email không có khóa trong kết quả, hoặc hàm ném lỗi: trang vẫn hiện như cũ, không có mục này; lỗi chỉ ghi
+  log tên loại lỗi.
+- `falcon web` (`cli.py`) truyền hàm dùng `build_email_blocks` với bảng tra và chữ ký đã lưu; không gọi model.
