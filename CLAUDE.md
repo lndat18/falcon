@@ -69,13 +69,13 @@ Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature
 - Bổ sung bảng tra khi duyệt (`backend/shipments/parties_edit_spec.md`): chọn "Nhóm đúng" cho email có đúng một khóa lạ (domain, hoặc địa chỉ nếu domain công cộng) thì web tự ghi vào `config/parties.toml` (giữ comment, `tomlkit`, ghi nguyên tử, kèm comment ngày + mã shipment) và hiện "Hoàn tác"; từ hai khóa lạ hoặc nhóm `internal` thì hỏi từng khóa; shipment giữ riêng bị chặn và ẩn nút thêm. Container `web` ghi được `config/` (chạy với uid của host, `FALCON_UID`), `sync` chỉ đọc. Đổi code thì `./run.sh build` (`up` không build lại image). Số đo `parties eval` trên shipment dev lạc quan sau khi thêm; số đáng tin là hold-out.
 - Phân nhóm bằng LLM (`agent/classification/classification_spec_v3.md`): header + thân mới + chữ ký một dòng, đọc lùi tối đa 3 email. `falcon parties input CODE` in input cho LLM; `falcon parties llm-eval [--split] [--model] [--rubric vNNN]` đo trên nhãn chuẩn, kết quả ghi `DATA_DIR/llm_eval/`.
 - Rubric cho Haiku (bước 6, `agent/classification/rubric_spec.md`): `falcon rubric distill [--from vNNN --errors FILE]` để Opus đúc kết nhãn dev thành `DATA_DIR/rubrics/classification/vNNN.md` + `vNNN.domains.json` (code kiểm tra khuôn luật, độ dài, không tên/domain khách); `falcon rubric check vNNN`; `falcon rubric domains vNNN` (user duyệt từng đề xuất domain rồi ghi bảng tra). Bản đang dùng: v001, 10 luật.
+- Nhóm AI trên web (`agent/classification/ai_groups_spec.md`): service `classify` cứ 5 phút gọi Haiku + v001 cho email code để `unknown`/`conflict` (14 ngày gần nhất, chưa có nhãn, không thuộc shipment giữ riêng), lưu bảng `email_ai_groups`. Web: AI chắc (`high`) thì email vào thẳng nhóm, dấu `AI`; `medium`/`uncertain` ở lại Unknown/Conflict với gợi ý `AI? <nhóm>`, chờ user chọn "Nhóm đúng". Cần `CLAUDE_CODE_OAUTH_TOKEN` trong `.env`. `falcon classify run --rubric vNNN [--days] [--limit] [--loop]` chạy tay; `falcon classify report` so với nhãn, nếu `high` đúng dưới 95% thì xem lại việc vào thẳng nhóm.
 - Số đo trên giữ riêng (3 shipment, 68 email): code đúng 46/46 email gán được (phủ 67,6%); Haiku + v001 đúng 64/66 = 97,0% (phủ 97,1%), đạt ngưỡng 95%; code trước rồi Haiku cho `unknown`/`conflict` đúng 68/68. Bộ đo còn nhỏ, nên thêm shipment giữ riêng mới trước khi đổi rubric hay bảng tra.
 
 **Đang làm và việc kế tiếp** (số bước theo bảng "Mục tiêu dự án")
 
 - Bước 2, việc tiếp: email người ngoài gửi mà có từ hai nhóm bên ngoài thì dùng email trước (tối đa 3) để chọn giữa các nhóm đó. Đã đo thử, chưa có spec; lấy thẳng nhóm của email trước thì sai nhiều hơn.
 - Bước 3: chưa có spec (sẽ thay phần ghi file của `parties_edit.py` bằng bản ghi vào PostgreSQL).
-- Bước 4–5, việc tiếp: chưa nối LLM vào web. Cần spec cho luồng code trước, Haiku + rubric cho `unknown`/`conflict`, user duyệt email `uncertain` trên web.
 
 Chưa làm: bước 7–9. Bước 7 (trích xuất) là việc lớn kế tiếp.
 
@@ -94,16 +94,16 @@ Mỗi đầu việc một package. Chi tiết và chiều phụ thuộc: `src/fa
 
 ```
 src/falcon/
-  cli.py              # falcon db | mail | sync | threads | digests | parties eval|input|llm-eval | rubric distill|check|domains | web
+  cli.py              # falcon db | mail | sync | threads | digests | parties eval|input|llm-eval | classify run|report | rubric distill|check|domains | web
   backend/
     config.py         # đọc .env, config/sync.toml
     storage/          # PostgreSQL, migration, file đính kèm
     ingestion/        # IMAP -> DB, mọi mail kể cả chưa có mã; header thread + backfill
-    shipments/        # truy vấn đọc; parties.py (bảng tra nhóm), parties_edit.py (thêm/xóa mục bảng tra), threads.py (ghép chuỗi reply), gold.py + evaluation.py (nhãn chuẩn, đo)
+    shipments/        # truy vấn đọc; parties.py (bảng tra nhóm), parties_edit.py (thêm/xóa mục bảng tra), threads.py (ghép chuỗi reply), gold.py + evaluation.py (nhãn chuẩn, đo), ai_groups.py (đọc/ghi nhóm AI)
   frontend/           # web UI xem mail, tab theo nhóm (mỗi email một nhóm, xếp theo ngày)
   agent/
     extraction/       # làm sạch email, chữ ký, digest (threading_spec.md)
-    classification/   # phân nhóm bằng LLM (classification_spec_v3.md); rubric.py + distill.py: rubric cho Haiku (rubric_spec.md)
+    classification/   # phân nhóm bằng LLM (classification_spec_v3.md); rubric.py + distill.py: rubric cho Haiku (rubric_spec.md); ai_groups.py: nhóm AI cho web
     templates/        # mẫu pickup request
 ```
 

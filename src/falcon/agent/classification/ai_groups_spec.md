@@ -104,15 +104,21 @@ class AiGroup(BaseModel):
     @property
     def applied(self) -> bool: ...  # classified + high: được vào thẳng nhóm
 
+
 class AiGroupRepository:
     def __init__(self, conn: Connection[DictRow]) -> None: ...
-    def get_for_shipment(self, code: str) -> dict[int, AiGroup]: ...   # {} khi không có
+    def get_for_shipment(self, code: str) -> dict[int, AiGroup]: ...  # {} khi không có
     def get_many(self, email_ids: Collection[int]) -> dict[int, AiGroup]: ...
     def save(self, group: AiGroup) -> None: ...  # ghi đè; dòng cũ là `error` thì attempts = cũ + 1
-    def list_labeled(self) -> list[tuple[AiGroup, Channel]]: ...  # dòng AI của email có nhãn, theo email_id
+    def list_labeled(
+        self,
+    ) -> list[tuple[AiGroup, Channel]]: ...  # dòng AI của email có nhãn, theo email_id
     def candidate_codes(self, since: datetime | None, max_attempts: int) -> list[str]: ...
     # Mã (xếp tăng dần) có ít nhất một email thỏa điều kiện 2-5 của mục 7; lọc bằng SQL để không nạp mọi shipment
-    def pending_email_ids(self, code: str, since: datetime | None, max_attempts: int) -> set[int]: ...
+    def pending_email_ids(
+        self, code: str, since: datetime | None, max_attempts: int
+    ) -> set[int]: ...
+
     # Email của mã đó thỏa điều kiện 2-5
 ```
 
@@ -123,14 +129,24 @@ class AiGroupRepository:
 ```python
 MAX_ATTEMPTS = 3
 
+
 class Job(NamedTuple):
     code: str
     email_id: int
     emails: list[EmailView]
 
+
 def pending_jobs(conn, directory, *, now: datetime, days: int, limit: int) -> list[Job]: ...
-async def run_jobs(jobs, directory, *, model, rubric, classify_fn,
-                   save: Callable[[AiGroup], None], parallel: int = 4) -> RunSummary: ...
+async def run_jobs(
+    jobs,
+    directory,
+    *,
+    model,
+    rubric,
+    classify_fn,
+    save: Callable[[AiGroup], None],
+    parallel: int = 4,
+) -> RunSummary: ...
 def format_ai_report(rows: Sequence[tuple[AiGroup, Channel]]) -> str: ...
 ```
 

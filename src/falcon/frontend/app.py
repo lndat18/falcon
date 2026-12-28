@@ -17,6 +17,7 @@ from psycopg_pool import ConnectionPool
 
 from falcon.backend import ShipmentRepository
 from falcon.backend.shipments import Channel, load_party_directory
+from falcon.backend.shipments.ai_groups import AiGroupRepository
 from falcon.backend.shipments.gold import GoldRepository
 from falcon.backend.shipments.models import (
     INLINE_IMAGE_TYPES,
@@ -37,7 +38,7 @@ from falcon.backend.shipments.parties_edit import (
     remove_party_entry,
 )
 from falcon.backend.storage.attachments import attachment_path
-from falcon.frontend.channel_view import CONFLICT, UNKNOWN, build_channel_view
+from falcon.frontend.channel_view import CONFLICT, UNKNOWN, ChannelView, build_channel_view
 from falcon.frontend.formatting import (
     contacts,
     describe_sync,
@@ -152,7 +153,7 @@ _GOLD_VALUES = frozenset(c.value for c in _GOLD_PARTIES)
 
 
 def _accept_groups(channel_by_email: dict[int, str], labels: dict[int, str]) -> dict[int, str]:
-    """Email mà "Đúng hết" sẽ gán nhãn: code đã gán một nhóm và chưa có nhãn."""
+    """Email mà "Đúng hết" sẽ gán nhãn: đã có nhóm (code hoặc AI chắc) và chưa có nhãn."""
     return {
         email_id: key
         for email_id, key in channel_by_email.items()
@@ -245,6 +246,13 @@ def create_app(
         extra = {"sync": sync, "unassigned_unread": repo.count_unassigned_unread()}
         return templates.TemplateResponse(request, name, {**context, **extra})
 
+    def channel_view(
+        conn: Connection[DictRow], detail: ShipmentDetail, holdout: bool
+    ) -> ChannelView:
+        # Giữ riêng: không đọc kết quả AI, vì thấy đáp án của AI khi duyệt làm nhãn đo bị lệch.
+        ai = {} if holdout else AiGroupRepository(conn).get_for_shipment(detail.code)
+        return build_channel_view(detail.emails, load_party_directory(), ai)
+
     @app.get("/", response_class=HTMLResponse)
     def list_shipments(request: Request, q: str = Query(default="", max_length=64)) -> Response:
         with pool.connection() as conn:
@@ -287,10 +295,12 @@ def create_app(
             detail = repo.get_shipment_detail(code)
             if detail is None:
                 raise HTTPException(status_code=404, detail="Shipment not found")
-            channels = build_channel_view(detail.emails, load_party_directory())
             gold = GoldRepository(conn)
+            holdout = gold.is_holdout(code)
+            channels = channel_view(conn, detail, holdout)
             labels = {email_id: party.value for email_id, party in gold.get_labels(code).items()}
             ordered = sorted(detail.emails, key=lambda e: (e.sent_at or _EPOCH, e.id))
+            accept = _accept_groups(channels.channel_by_email, labels)
             context = {
                 "shipment": detail,
                 # Số thứ tự #n như `parties eval`/`llm-eval` in ra, để tìm email theo báo cáo.
@@ -299,8 +309,9 @@ def create_app(
                 "channels": channels,
                 "gold": labels,
                 "gold_parties": [c.value for c in _GOLD_PARTIES],
-                "holdout": gold.is_holdout(code),
-                "accept_count": len(_accept_groups(channels.channel_by_email, labels)),
+                "holdout": holdout,
+                "accept_count": len(accept),
+                "accept_ai_count": len(accept.keys() & channels.ai_applied_ids),
             }
             return render(request, repo, "shipment_detail.html", context)
 
@@ -323,7 +334,7 @@ def create_app(
             if detail is None:
                 raise HTTPException(status_code=404, detail="Shipment not found")
             gold = GoldRepository(conn)
-            channels = build_channel_view(detail.emails, load_party_directory())
+            channels = channel_view(conn, detail, gold.is_holdout(code))
             labels = {email_id: party.value for email_id, party in gold.get_labels(code).items()}
             groups = _accept_groups(channels.channel_by_email, labels)
             try:

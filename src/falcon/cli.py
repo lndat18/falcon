@@ -1,9 +1,10 @@
-"""CLI Typer: `falcon db | mail ... | sync | threads CODE | digests | parties | rubric | web`."""
+"""CLI Typer: `falcon db | mail | sync | threads | digests | parties | classify | rubric | web`."""
 
 import asyncio
 import imaplib
 import json
 import logging
+import os
 import sys
 import time
 from collections import Counter
@@ -21,6 +22,7 @@ from psycopg import Connection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
 
+from falcon.agent.classification.ai_groups import format_ai_report, pending_jobs, run_jobs
 from falcon.agent.classification.distill import (
     DEFAULT_DISTILL_MODEL,
     DevError,
@@ -64,6 +66,7 @@ from falcon.backend.ingestion.imap_client import ImapClient
 from falcon.backend.ingestion.parser import parse_email
 from falcon.backend.ingestion.repository import IngestionRepository
 from falcon.backend.ingestion.sync import FolderSyncResult, run_sync
+from falcon.backend.shipments.ai_groups import AiGroupRepository
 from falcon.backend.shipments.evaluation import EvalRow, evaluate, format_report, prediction_key
 from falcon.backend.shipments.gold import GoldRepository, GoldShipment
 from falcon.backend.shipments.models import EmailView, ShipmentDetail
@@ -97,12 +100,17 @@ parties_app = typer.Typer(
     help="Nhóm của các bên: đo phân nhóm với nhãn chuẩn.", no_args_is_help=True
 )
 app.add_typer(parties_app, name="parties")
+classify_app = typer.Typer(
+    help="Nhóm AI cho email code bỏ trống, hiện trên web.", no_args_is_help=True
+)
+app.add_typer(classify_app, name="classify")
 rubric_app = typer.Typer(
     help="Rubric phân loại: Opus đúc kết từ nhãn dev, Haiku áp dụng.", no_args_is_help=True
 )
 app.add_typer(rubric_app, name="rubric")
 _EPOCH = datetime.min.replace(tzinfo=UTC)
 _LLM_PARALLEL = 4
+_CLASSIFY_INTERVAL_SECONDS = 300
 
 
 @app.callback()
@@ -861,6 +869,79 @@ def rubric_domains(version: str = typer.Argument(..., help="Version rubric, ví 
                 typer.echo(f"  Không thêm: {exc}")
                 continue
             typer.echo("  Đã thêm.")
+
+
+@classify_app.command("run")
+def classify_run(
+    rubric_version: Annotated[
+        str, typer.Option("--rubric", help="Version rubric đã đo (vNNN); không tự lấy bản mới.")
+    ],
+    days: Annotated[
+        int, typer.Option("--days", min=0, help="Chỉ email gửi trong số ngày này; 0 = tất cả.")
+    ] = 14,
+    limit: Annotated[
+        int, typer.Option("--limit", min=0, help="Số email tối đa mỗi lượt; 0 = không giới hạn.")
+    ] = 200,
+    model: Annotated[str, typer.Option("--model", help="Model gọi qua Claude.")] = "haiku",
+    loop: Annotated[bool, typer.Option("--loop", help="Lặp lại mỗi 5 phút.")] = False,
+) -> None:
+    """Gán nhóm bằng LLM cho email code bỏ trống, lưu vào PostgreSQL để web hiện.
+
+    Gửi nội dung email cho Claude (được phép theo CLAUDE.md); không gửi email của shipment giữ
+    riêng. Chỉ in số đếm.
+    """
+    with _friendly_errors():
+        if not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+            _fail("Thiếu CLAUDE_CODE_OAUTH_TOKEN trong .env, không gọi được Claude.")
+        database = DatabaseConfig.from_env()
+        rubric = _load_rubric_or_fail(SyncConfig.from_env().data_dir, rubric_version)
+        if not loop:
+            _classify_once(database, rubric, model, days, limit)
+            return
+    while True:
+        try:
+            _classify_once(database, rubric, model, days, limit)
+        except Exception as exc:  # noqa: BLE001 - loop phải sống qua lỗi tạm thời
+            logger.error("Lượt phân nhóm thất bại: %s", type(exc).__name__)
+        time.sleep(_CLASSIFY_INTERVAL_SECONDS)
+
+
+def _classify_once(
+    database: DatabaseConfig, rubric: Rubric, model: str, days: int, limit: int
+) -> None:
+    """Chạy một lượt: chọn email còn thiếu, gọi model, lưu, in số đếm."""
+    with make_dict_connection(database.database_url) as conn:
+        if pending_migrations(conn):
+            _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+        directory = load_party_directory()  # đọc lại mỗi lượt: người duyệt có thể vừa bổ sung
+        jobs = pending_jobs(conn, directory, now=datetime.now(UTC), days=days, limit=limit)
+        summary = asyncio.run(
+            run_jobs(
+                jobs,
+                directory,
+                model=model,
+                rubric=rubric,
+                classify_fn=make_claude_classify_fn(rubric),
+                save=AiGroupRepository(conn).save,
+                parallel=_LLM_PARALLEL,
+            )
+        )
+    typer.echo(
+        f"Cần AI {len(jobs)} email: classified={summary.classified}"
+        f" uncertain={summary.uncertain} error={summary.error}"
+        + (" aborted (nhiều lỗi liên tiếp, sẽ thử lại lượt sau)" if summary.aborted else "")
+    )
+
+
+@classify_app.command("report")
+def classify_report() -> None:
+    """So kết quả AI đã lưu với nhãn người duyệt; chỉ in số đếm."""
+    with _friendly_errors():
+        with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+            rows = AiGroupRepository(conn).list_labeled()
+        typer.echo(format_ai_report(rows))
 
 
 @app.command("web")

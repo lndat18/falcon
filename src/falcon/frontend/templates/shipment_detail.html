@@ -11,6 +11,9 @@
   /* Ô tìm: ẩn hàng không khớp từ khóa. */
   .mail-list a.row.search-miss { display: none; }
   #mail-search { width: 16rem; }
+  /* Dấu nhóm do AI gán hoặc gợi ý. */
+  .ai-mark { white-space: nowrap; }
+  .ai-note blockquote { margin: .25rem 0 0; padding-left: .6rem; border-left: 2px solid var(--line); }
   .row-num { font-variant-numeric: tabular-nums; }
 </style>{% endblock %}
 {% block body_class %}fill{% endblock %}
@@ -29,9 +32,16 @@
 {% macro gold_mark(e) %}
 {%- set label = gold.get(e.id) %}
 {%- set chan = channels.channel_by_email.get(e.id, "unknown") %}
-<span class="gold-mark" data-email-id="{{ e.id }}" data-code-group="{{ chan }}"
-  {%- if label and label != chan %} title="Nhãn: {{ label }} · code: {{ chan }}"{% endif %}>
+{%- set source = "AI" if e.id in channels.ai_applied_ids else "code" %}
+<span class="gold-mark" data-email-id="{{ e.id }}" data-code-group="{{ chan }}" data-source="{{ source }}"
+  {%- if label and label != chan %} title="Nhãn: {{ label }} · {{ source }}: {{ chan }}"{% endif %}>
   {%- if label %}✓{% if label != chan %} ⚠{% endif %}{% endif %}</span>
+{%- endmacro %}
+{% macro ai_mark(e) %}
+{%- set ai = channels.ai_by_email.get(e.id) %}
+{%- if ai and ai.applied %}<span class="ai-mark muted" title="Nhóm do AI gán, code không nhận ra">AI</span>
+{%- elif ai and ai.party %}<span class="ai-mark muted" title="AI chỉ gợi ý, chờ bạn chọn Nhóm đúng">AI? {{ ai.party.value }}</span>
+{%- endif %}
 {%- endmacro %}
 {% macro mail_row(e, extra="") %}
 {% set files = file_attachments(e.body_html, e.attachments) %}
@@ -40,7 +50,7 @@
    data-email-id="{{ e.id }}" data-number="{{ numbers[e.id] }}" data-read="{{ 1 if e.is_read else 0 }}">
   <span class="row-top">
     <span class="row-from"><span class="muted row-num">#{{ numbers[e.id] }}</span> {{ e.from_name | display_name(e.from_addr) }}</span>
-    <span class="row-time">{{ gold_mark(e) }} <span class="chan chan-{{ chan }}">{{ chan }}</span>
+    <span class="row-time">{{ gold_mark(e) }} <span class="chan chan-{{ chan }}">{{ chan }}</span> {{ ai_mark(e) }}
       {% if files %}📎 {% endif %}{{ e.sent_at | row_time(today) }}</span>
   </span>
   <span class="row-subject">{{ e.subject }}</span>
@@ -61,8 +71,8 @@
   </form>
   <span class="muted" id="gold-progress" data-total="{{ email_total }}">Đã duyệt {{ gold | length }}/{{ email_total }}</span>
   <form id="gold-accept" method="post" action="/shipments/{{ shipment.code | urlencode }}/gold/accept"
-        data-count="{{ accept_count }}">
-    <button type="submit" title="Lấy nhóm code đã gán làm nhãn cho mọi email chưa duyệt (bỏ qua unknown/conflict)">Đúng hết</button>
+        data-count="{{ accept_count }}" data-ai-count="{{ accept_ai_count }}">
+    <button type="submit" title="Lấy nhóm đang hiện (code hoặc AI gán) làm nhãn cho mọi email chưa duyệt (bỏ qua unknown/conflict)">Đúng hết</button>
   </form>
   <form id="gold-holdout" method="post" action="/shipments/{{ shipment.code | urlencode }}/gold/holdout">
     <input type="hidden" name="holdout" value="{{ 0 if holdout else 1 }}">
@@ -84,7 +94,7 @@
     </button>
     {% endfor %}
     <button type="button" class="channel-btn" id="mismatch-toggle" aria-pressed="false"
-            title="Chỉ hiện email bạn gán khác nhóm code (hàng đánh dấu đỏ), để duyệt lại"
+            title="Chỉ hiện email bạn gán khác nhóm đang hiện (hàng đánh dấu đỏ), để duyệt lại"
             {%- if not mismatch.total %} disabled{% endif %}>
       Lệch <span class="muted" id="mismatch-count">({{ mismatch.total }})</span>
     </button>
@@ -133,6 +143,14 @@
               {%- if not holdout and gold.get(e.id) and channels.unknown_by_email.get(e.id) %}
               <button type="button" class="party-retry" title="Địa chỉ lạ: {{ channels.unknown_by_email[e.id] | join(', ') }}">Thêm địa chỉ lạ vào bảng tra</button>
               {%- endif %}</div></dd>
+          {% set ai = channels.ai_by_email.get(e.id) %}
+          {% if ai %}
+          <dt class="ai-note">AI:</dt>
+          <dd class="ai-note">{{ ai.party.value if ai.party else "không rõ" }}
+            <span class="muted">({{ "chắc" if ai.applied else "khá chắc, chờ duyệt" if ai.status == "classified" else "không chắc, chờ duyệt" }})</span>
+            {%- if ai.reason %} · {{ ai.reason }}{% endif %}
+            {% if ai.evidence %}<blockquote class="muted">{{ ai.evidence }}</blockquote>{% endif %}</dd>
+          {% endif %}
           <div class="detail">
             {{ recipients("To", contacts(e.to_addrs, e.to_names)) }}
             {% if e.cc_addrs %}{{ recipients("Cc", contacts(e.cc_addrs, e.cc_names)) }}{% endif %}
@@ -185,7 +203,7 @@
       for (const mark of document.querySelectorAll(`.gold-mark[data-email-id="${id}"]`)) {
         const differs = select.value && select.value !== mark.dataset.codeGroup;
         mark.textContent = select.value ? CHECK + (differs ? " " + WARN : "") : "";
-        if (differs) mark.title = `Nhãn: ${select.value} · code: ${mark.dataset.codeGroup}`;
+        if (differs) mark.title = `Nhãn: ${select.value} · ${mark.dataset.source}: ${mark.dataset.codeGroup}`;
         else mark.removeAttribute("title");
       }
       refreshMismatch(id, select.value);
@@ -271,8 +289,9 @@
     retry.addEventListener("click", () => syncParties(retry.closest(".party-box").dataset.emailId));
   }
   document.getElementById("gold-accept").addEventListener("submit", (event) => {
-    const count = event.currentTarget.dataset.count;
-    if (!confirm(`Gán nhãn bằng nhóm code cho ${count} email chưa duyệt?`)) event.preventDefault();
+    const { count, aiCount } = event.currentTarget.dataset;
+    const ai = aiCount === "0" ? "" : ` (trong đó ${aiCount} email do AI gán)`;
+    if (!confirm(`Gán nhãn bằng nhóm đang hiện cho ${count} email chưa duyệt${ai}?`)) event.preventDefault();
   });
   // Mỗi email có một hàng ở danh sách theo ngày (`#by-day`, hàng chính) và có thể thêm một hàng
   // ở danh sách của tab nhóm (`.trow`); trạng thái chọn/đã đọc áp dụng cho cả hai.
@@ -373,7 +392,7 @@
       const strip = (node) => {
         if (!node) return "";
         const copy = node.cloneNode(true);
-        for (const n of copy.querySelectorAll("select, button, .party-box, .chan, .gold-mark")) n.remove();
+        for (const n of copy.querySelectorAll("select, button, .party-box, .chan, .gold-mark, .ai-mark, .ai-note")) n.remove();
         return copy.textContent;
       };
       searchText.set(id, `#${row.dataset.number} ${id} ${strip(row)} ${strip(pane)}`.toLowerCase());
