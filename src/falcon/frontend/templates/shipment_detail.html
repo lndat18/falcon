@@ -8,6 +8,10 @@
   a.row.mismatch { background: var(--c-unknown-bg); box-shadow: inset 3px 0 0 var(--unread); }
   a.row.mismatch.selected { background: var(--select); }
   .mail-list.mismatch-only a.row:not(.mismatch) { display: none; }
+  /* Ô tìm: ẩn hàng không khớp từ khóa. */
+  .mail-list a.row.search-miss { display: none; }
+  #mail-search { width: 16rem; }
+  .row-num { font-variant-numeric: tabular-nums; }
 </style>{% endblock %}
 {% block body_class %}fill{% endblock %}
 {% block main_class %}fill{% endblock %}
@@ -33,9 +37,9 @@
 {% set files = file_attachments(e.body_html, e.attachments) %}
 {% set chan = channels.channel_by_email.get(e.id, "unknown") %}
 <a class="row{{ extra }}{{ " unread" if not e.is_read }}{{ " mismatch" if gold.get(e.id) and gold.get(e.id) != chan }}" href="#email-{{ e.id }}"
-   data-email-id="{{ e.id }}" data-read="{{ 1 if e.is_read else 0 }}">
+   data-email-id="{{ e.id }}" data-number="{{ numbers[e.id] }}" data-read="{{ 1 if e.is_read else 0 }}">
   <span class="row-top">
-    <span class="row-from">{{ e.from_name | display_name(e.from_addr) }}</span>
+    <span class="row-from"><span class="muted row-num">#{{ numbers[e.id] }}</span> {{ e.from_name | display_name(e.from_addr) }}</span>
     <span class="row-time">{{ gold_mark(e) }} <span class="chan chan-{{ chan }}">{{ chan }}</span>
       {% if files %}📎 {% endif %}{{ e.sent_at | row_time(today) }}</span>
   </span>
@@ -67,6 +71,8 @@
   </form>
   <button type="button" id="mail-dark-toggle" aria-pressed="false"
           title="Đảo màu thân mail sang nền tối (ảnh cũng bị đảo màu)">Nền tối thân mail</button>
+  <input type="search" id="mail-search" maxlength="64" placeholder="Tìm: #23, người gửi, domain, nội dung"
+         aria-label="Tìm email trong shipment" title="Lọc danh sách theo số #n, mã email, người gửi/nhận, subject hoặc nội dung; nhiều từ thì phải khớp hết">
   <span class="channel-tabs" role="group" aria-label="Phân loại theo nhóm">
     <button type="button" class="channel-btn active" data-channel="" title="Toàn bộ email, xếp theo ngày">
       All <span class="muted">({{ shipment.emails | length }})</span>
@@ -112,7 +118,7 @@
     {% set files = file_attachments(e.body_html, e.attachments) %}
     <article class="pane" data-email-id="{{ e.id }}" hidden>
       <div class="pane-head">
-        <h2>{{ e.subject }}</h2>
+        <h2><span class="muted row-num">#{{ numbers[e.id] }}</span> {{ e.subject }}</h2>
         <dl>
           {{ recipients("From", contacts([e.from_addr], [e.from_name]) if e.from_addr else []) }}
           <dt>Time:</dt><dd>{{ e.sent_at | full_datetime }}</dd>
@@ -124,7 +130,7 @@
             {% endfor %}
           </select>
             <div class="party-box" data-email-id="{{ e.id }}" data-unknown="{{ channels.unknown_by_email.get(e.id, []) | tojson | forceescape }}" role="status" aria-live="polite">
-              {%- if gold.get(e.id) and channels.unknown_by_email.get(e.id) %}
+              {%- if not holdout and gold.get(e.id) and channels.unknown_by_email.get(e.id) %}
               <button type="button" class="party-retry" title="Địa chỉ lạ: {{ channels.unknown_by_email[e.id] | join(', ') }}">Thêm địa chỉ lạ vào bảng tra</button>
               {%- endif %}</div></dd>
           <div class="detail">
@@ -347,10 +353,42 @@
     mismatchToggle.setAttribute("aria-pressed", String(on));
     mismatchToggle.classList.toggle("active", on);
     document.querySelector(".mail-list").classList.toggle("mismatch-only", on);
+    refreshDays();
+  }
+  // Ngày nào không còn hàng hiện (sau lọc Lệch và ô tìm) thì ẩn.
+  function refreshDays() {
+    const mismatchOnly = mismatchToggle.getAttribute("aria-pressed") === "true";
     for (const day of document.querySelectorAll("details.day")) {
-      day.hidden = on && !day.querySelector("a.row.mismatch");
+      day.hidden = ![...day.querySelectorAll("a.row")].some((r) =>
+        !r.classList.contains("search-miss") && (!mismatchOnly || r.classList.contains("mismatch")));
     }
   }
+  // Ô tìm: chữ của hàng + toàn bộ khung đọc (header, thân text) + "#n" + mã email; mọi từ phải khớp.
+  const searchText = new Map();
+  function textOf(row) {
+    const id = row.dataset.emailId;
+    if (!searchText.has(id)) {
+      const pane = document.querySelector(`article.pane[data-email-id="${id}"]`);
+      // Bỏ chữ của điều khiển (ô Nhóm đúng, nhãn nhóm code) để "agency"... không khớp mọi email.
+      const strip = (node) => {
+        if (!node) return "";
+        const copy = node.cloneNode(true);
+        for (const n of copy.querySelectorAll("select, button, .party-box, .chan, .gold-mark")) n.remove();
+        return copy.textContent;
+      };
+      searchText.set(id, `#${row.dataset.number} ${id} ${strip(row)} ${strip(pane)}`.toLowerCase());
+    }
+    return searchText.get(id);
+  }
+  document.getElementById("mail-search").addEventListener("input", (event) => {
+    const words = event.target.value.toLowerCase().split(/\s+/).filter(Boolean);
+    for (const r of allRows) {
+      const text = textOf(r);
+      const hit = words.every((w) => (/^#\d+$/.test(w) ? `#${r.dataset.number}` === w : text.includes(w)));
+      r.classList.toggle("search-miss", !hit);
+    }
+    refreshDays();
+  });
   function refreshMismatch(emailId, label) {
     const code = document.querySelector(`.gold-mark[data-email-id="${emailId}"]`)?.dataset.codeGroup;
     for (const r of rowsOf(emailId)) r.classList.toggle("mismatch", !!label && label !== code);

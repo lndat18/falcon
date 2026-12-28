@@ -99,3 +99,24 @@ def _ratio(numerator: int, denominator: int) -> str:
     if not denominator:
         return "-"
     return f"{numerator}/{denominator} = {numerator / denominator * 100:.1f}%".replace(".", ",")
+
+
+def format_rule_report(items: list[EvalItem], rule_ids: list[str]) -> str:
+    """Độ đúng theo luật rubric (`rubric_spec.md` mục 7).
+
+    Args:
+        items: Kết quả từng email, chạy với rubric.
+        rule_ids: Mã luật của rubric, theo thứ tự trong rubric.
+
+    Returns:
+        Mỗi mã luật một dòng: số email dẫn luật đó và số email trong đó LLM gán đúng; cuối là số
+        email có mã lạ (`unknown_rules`).
+
+    """
+    lines = ["Theo luật rubric:", f"{'luật':<8} {'email dẫn':>10} {'LLM đúng':>9}"]
+    for rule in rule_ids:
+        citing = [i for i in items if rule in i.result.rules]
+        lines.append(f"{rule:<8} {len(citing):>10} {sum(i.llm_correct for i in citing):>9}")
+    with_unknown = sum(bool(i.result.unknown_rules) for i in items)
+    lines.append(f"Email dẫn mã lạ (unknown_rules): {with_unknown}")
+    return "\n".join(lines)
