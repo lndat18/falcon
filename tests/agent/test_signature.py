@@ -298,11 +298,21 @@ def test_signature_text_name_built_from_address_mục_9(header: str) -> None:
 
 
 @pytest.mark.parametrize("sender", [MARIA, "ann@baylinkusa.com"])
-@pytest.mark.parametrize("fields", [None, SignatureFields(), SignatureFields(name="Maria Lopez")])
+@pytest.mark.parametrize(
+    "fields",
+    [None, SignatureFields(), SignatureFields(name="", company="", address="", phone="")],
+    ids=["none", "all_none", "all_blank"],
+)
 def test_signature_text_without_fields_is_empty_mục_9(
     sender: str, fields: SignatureFields | None
 ) -> None:
     assert signature_text("Maria Lopez", sender, fields) == ""
+
+
+@pytest.mark.parametrize("sender", [MARIA, "ann@baylinkusa.com"])
+def test_signature_text_name_only_is_name_and_email_mục_9(sender: str) -> None:
+    fields = SignatureFields(name="M. Lopez")
+    assert signature_text("Maria Lopez", sender, fields) == f"M. Lopez\nEmail: {sender}"
 
 
 # --- khối quá dài (mục 4.4) ---

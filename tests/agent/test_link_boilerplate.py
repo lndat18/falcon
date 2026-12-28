@@ -98,6 +98,27 @@ def test_strip_disclaimers_removes_external_boilerplate_mục_4_3(opening: str) 
 
 
 @pytest.mark.parametrize(
+    "footer",
+    [
+        "Any shipments destined to the following countries are subject to extra screening:\n"
+        "SECOND-LINE Freedonia, Sylvania.",
+        "Member of Zeta Global Logistics Network since 2010",
+        "Member of the Example Cargo Network (ECN)",
+    ],
+    ids=["countries", "network", "network_suffix"],
+)
+def test_strip_disclaimers_removes_advert_footer_mục_4_3(footer: str) -> None:
+    body = f"Pallet count is 3.\n\n{footer}\n\nCargo ships Friday."
+
+    result = strip_disclaimers(body)
+
+    assert footer.split("\n")[0] not in result
+    assert "SECOND-LINE" not in result
+    assert "Pallet count is 3." in result
+    assert "Cargo ships Friday." in result
+
+
+@pytest.mark.parametrize(
     "body",
     [
         "Zeta Freight holiday schedule:\nDec 24 - closing at noon\nDec 25 - closed",
@@ -105,8 +126,18 @@ def test_strip_disclaimers_removes_external_boilerplate_mục_4_3(opening: str) 
         "The information you sent for this shipment is correct.",
         "Has anyone picked up the cargo?",
         "*** Pickup must be done before 3 PM.",
+        "Any shipments ready today can be picked up.",
+        "Member of our team will collect the cargo.",
     ],
-    ids=["holiday_list", "holiday_notice", "information", "has_anyone", "stars_content"],
+    ids=[
+        "holiday_list",
+        "holiday_notice",
+        "information",
+        "has_anyone",
+        "stars_content",
+        "any_shipments",
+        "member_of_team",
+    ],
 )
 def test_strip_disclaimers_keeps_holidays_and_content_mục_4_3(body: str) -> None:
     assert strip_disclaimers(body) == body
