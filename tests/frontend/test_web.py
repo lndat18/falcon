@@ -677,9 +677,9 @@ def test_index_with_query_hides_kpis(client: TestClient) -> None:
 
     page = client.get("/", params={"q": "4927"}).text
 
-    assert 'class="kpis"' not in page
-    assert "kpis-title" not in page
-    assert "kpi-value" not in page
+    # Chỉ xét phần tử: bộ chọn CSS trong <style> không phải thẻ.
+    classes = {c for value in re.findall(r'class="([^"]*)"', page) for c in value.split()}
+    assert not classes & {"kpis", "kpis-title", "kpi", "kpi-label", "kpi-value", "kpi-note"}
 
 
 @pytest.mark.parametrize("params", [{}, {"q": "4927"}])
