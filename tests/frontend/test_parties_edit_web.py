@@ -97,10 +97,21 @@ def parties_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return path
 
 
+class NoAiGroups:
+    """`AiGroupRepository` rỗng: pool giả trả conn None (`ai_groups_spec.md` mục 7)."""
+
+    def __init__(self, conn: object) -> None:
+        pass
+
+    def get_for_shipment(self, code: str) -> dict[int, Any]:
+        return {}
+
+
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, parties_file: Path) -> TestClient:
     monkeypatch.setattr("falcon.frontend.app.ShipmentRepository", FakeShipments)
     monkeypatch.setattr("falcon.frontend.app.GoldRepository", FakeGold)
+    monkeypatch.setattr("falcon.frontend.app.AiGroupRepository", NoAiGroups)
     FakeGold.labels = {}
     FakeGold.holdout = False
     return TestClient(create_app(cast("Any", FakePool()), tmp_path / "data"))

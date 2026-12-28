@@ -110,7 +110,8 @@ def _ai(email_id: int, status: str = "classified", **changes: Any) -> AiGroup:
 
 
 def _jobs(conn: Connection[DictRow], days: int = 14, limit: int = 0) -> list[Job]:
-    return pending_jobs(conn, DIRECTORY, now=NOW, days=days, limit=limit)
+    jobs: list[Job] = pending_jobs(conn, DIRECTORY, now=NOW, days=days, limit=limit)
+    return jobs
 
 
 def _ids(jobs: list[Job]) -> list[int]:

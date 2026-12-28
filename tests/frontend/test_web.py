@@ -114,10 +114,21 @@ class FakeGoldEmpty:
         return False
 
 
+class NoAiGroups:
+    """`AiGroupRepository` rỗng: pool giả trả conn None (`ai_groups_spec.md` mục 7)."""
+
+    def __init__(self, conn: object) -> None:
+        pass
+
+    def get_for_shipment(self, code: str) -> dict[int, Any]:
+        return {}
+
+
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch, data_dir: Path) -> TestClient:
     monkeypatch.setattr("falcon.frontend.app.ShipmentRepository", FakeRepo)
     monkeypatch.setattr("falcon.frontend.app.GoldRepository", FakeGoldEmpty)
+    monkeypatch.setattr("falcon.frontend.app.AiGroupRepository", NoAiGroups)
     FakeRepo.attachments = {}
     FakeRepo.last_query = None
     FakeRepo.sync_status = None
