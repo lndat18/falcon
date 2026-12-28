@@ -13,7 +13,7 @@ from pydantic import BaseModel, Field
 from falcon.agent.cleaning.email_cleaner import is_header_line, normalize_line
 from falcon.agent.cleaning.known_templates import collapse_pickup_request
 from falcon.agent.cleaning.parts import EmailParts, split_parts
-from falcon.agent.cleaning.signature import block_key, is_internal, signature_line
+from falcon.agent.cleaning.signature import block_key, signature_text
 from falcon.backend.shipments import EmailView, ShipmentDetail
 from falcon.backend.shipments.models import SignatureFields
 from falcon.backend.shipments.parties import (
@@ -117,7 +117,7 @@ def build_extraction_input(
     cleaned: list[CleanEmail] = []
     for email, parts in zip(emails, split_parts(emails), strict=True):
         seen_lines.update(normalize_line(line) for line in parts.new.splitlines())
-        body, signature = _compact_signature(parts, email, internal_addresses, signatures or {})
+        body, signature = _compact_signature(parts, email, signatures or {})
         group = group_email(email, directory)
         cleaned.append(
             CleanEmail(
@@ -150,17 +150,15 @@ def _describe_address(address: str, directory: PartyDirectory) -> str:
 def _compact_signature(
     parts: EmailParts,
     email: EmailView,
-    internal_addresses: frozenset[str],
     signatures: Mapping[str, SignatureFields],
 ) -> tuple[str, str]:
-    """`(thân, dòng chữ ký)`; chưa rút được thì khối nằm lại cuối thân và dòng rỗng."""
+    """`(thân, chữ ký rút gọn)`; chưa rút được thì khối nằm lại cuối thân và chữ ký rỗng."""
     if not parts.block:
         return parts.body, ""
-    line = signature_line(
+    line = signature_text(
         email.from_name,
         email.from_addr,
         signatures.get(block_key(email.from_addr, parts.block)),
-        internal=is_internal(email.from_addr, internal_addresses),
     )
     if line:
         return parts.body, line
@@ -225,7 +223,7 @@ def render_email(email: CleanEmail) -> str:
         header += f' documents="{"; ".join(email.documents)}"'
     lines = [header + ">", email.body or "(không có nội dung mới)"]
     if email.signature:
-        lines.append(f"-- {email.signature}")
+        lines.append(f"--\n{email.signature}")
     if email.quoted_extra:
         lines += ["[thư cũ được trích dẫn, chưa thấy ở email nào trước đó]", email.quoted_extra]
     lines.append("</email>")

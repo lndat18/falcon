@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from pydantic import BaseModel
 
 from falcon.agent.cleaning.parts import split_parts
-from falcon.agent.cleaning.signature import block_key, signature_line
+from falcon.agent.cleaning.signature import block_key, signature_text
 from falcon.backend.shipments.models import EmailView, SignatureFields
 from falcon.backend.shipments.parties import PartyDirectory, is_baylink
 
@@ -59,9 +59,8 @@ def build_email_blocks(
     for number, (email, parts) in enumerate(zip(ordered, split_parts(ordered), strict=True), 1):
         body, line = parts.body, ""
         if parts.block:
-            internal = _group_of(email.from_addr, directory, internal_addresses) == _INTERNAL_GROUP
             fields = known.get(block_key(email.from_addr, parts.block))
-            line = signature_line(email.from_name, email.from_addr, fields, internal=internal)
+            line = signature_text(email.from_name, email.from_addr, fields)
             if not line:
                 # Chưa rút được: giữ nguyên khối, thà thừa còn hơn mất.
                 body = f"{body}\n\n{parts.block}".strip()
@@ -124,7 +123,7 @@ def _render(
         lines.append("Attachments: " + "; ".join(documents))
     lines += ["Body:", body]
     if signature:
-        lines.append(f"-- {signature}")
+        lines.append(f"--\n{signature}")
     lines.append("</email>")
     return "\n".join(lines)
 

@@ -139,32 +139,27 @@ def verify_fields(fields: SignatureFields, block: str) -> SignatureFields:
     return SignatureFields(**kept)
 
 
-def signature_line(
-    from_name: str, from_addr: str, fields: SignatureFields | None, *, internal: bool
-) -> str:
-    """Dòng chữ ký: nội bộ chỉ tên; người ngoài `tên | công ty | địa chỉ | điện thoại`.
+def signature_text(from_name: str, from_addr: str, fields: SignatureFields | None) -> str:
+    """Chữ ký rút gọn, mỗi trường một dòng: tên, email, công ty, địa chỉ, điện thoại.
 
     Args:
         from_name: Tên hiển thị ở header.
         from_addr: Địa chỉ người gửi.
         fields: Trường đã rút, `None` nếu chưa có.
-        internal: Người gửi là nhân viên Baylink.
 
     Returns:
-        Chuỗi rỗng khi người ngoài chưa rút được công ty, địa chỉ hay điện thoại.
+        Chuỗi rỗng khi chưa rút được công ty, địa chỉ hay điện thoại.
 
     """
-    name = from_name.strip()
-    if not name or "@" in name:
-        name = (fields.name if fields and not internal else None) or _name_from(from_addr)
-    if internal:
-        return name
-    if fields is None:
+    if fields is None or not any((fields.company, fields.address, fields.phone)):
         return ""
-    details = [fields.company, fields.address, fields.phone]
-    if not any(details):
-        return ""
-    return " | ".join(" ".join(part.split()) for part in [name, *details] if part)
+    name = fields.name
+    if not name:
+        header = from_name.strip()
+        name = header if header and "@" not in header else _name_from(from_addr)
+    rows = [("", name), ("Email: ", from_addr.strip()), ("", fields.company)]
+    rows += [("", fields.address), ("Tel: ", fields.phone)]
+    return "\n".join(f"{label}{' '.join(value.split())}" for label, value in rows if value)
 
 
 def _name_from(address: str) -> str:
