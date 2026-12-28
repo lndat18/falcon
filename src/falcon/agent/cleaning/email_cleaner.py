@@ -30,9 +30,12 @@ _WEBMAIL_SENDER = re.compile(r"^\s*Sender\s*:", re.IGNORECASE)
 _SEND_TIME = re.compile(r"^\s*Send Time\s*:", re.IGNORECASE)
 _MEDIA_REF = re.compile(r"\[(?:cid|image):[^\]]*\]", re.IGNORECASE)
 _RULER = re.compile(r"^\s*[*=\-]{4,}\s*$")
+_LINK_TARGET = re.compile(r"<(?:https?://|mailto:)[^<>]*>", re.IGNORECASE)
 _DISCLAIMER_START = re.compile(
     r"has no intention to change our bank accounts"
-    r"|^\s*All services and transactions are subject to"
+    r"|^[*\s]*All services and transactions are subject to"
+    r"|^[*\s]*The information contained in this e-?mail\b"
+    r"|\bHas anyone from\b.{1,60}?\bimpressed you\b"
     r"|\bThis e-?mail\b.*\bconfidential"
     r"|CONFIDENTIALITY NOTICE"
     r"|We highly recommend you/your customer to purchase cargo insurance"
@@ -55,6 +58,11 @@ def strip_media_refs(body: str) -> str:
         cleaned = _MEDIA_REF.sub("", line)
         lines.append(cleaned if cleaned.strip() else "")
     return "\n".join(lines)
+
+
+def strip_link_targets(body: str) -> str:
+    """Bỏ đích link `<http...>`, `<mailto:...>` (kể cả xuống dòng giữa link), giữ chữ đứng trước."""
+    return _LINK_TARGET.sub("", body)
 
 
 def strip_disclaimers(body: str) -> str:

@@ -11,6 +11,7 @@ from falcon.agent.cleaning.email_cleaner import (
     split_reply,
     split_trailing_repeats,
     strip_disclaimers,
+    strip_link_targets,
     strip_media_refs,
 )
 from falcon.agent.cleaning.signature import check_repeated_block, split_signature
@@ -39,7 +40,9 @@ def split_parts(emails: list[EmailView]) -> list[EmailParts]:
         Một `EmailParts` cho mỗi email.
 
     """
-    splits = [split_reply(strip_media_refs(email.body_text)) for email in emails]
+    splits = [
+        split_reply(strip_link_targets(strip_media_refs(email.body_text))) for email in emails
+    ]
     news = [strip_disclaimers(new) for new, _ in splits]
     by_sender: dict[str, list[str]] = {}
     for email, new in zip(emails, news, strict=True):
