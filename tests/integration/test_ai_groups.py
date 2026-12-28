@@ -16,7 +16,7 @@ from psycopg import Connection
 from psycopg.errors import CheckViolation
 from psycopg.rows import DictRow
 
-from falcon.agent.classification.ai_groups import Job, pending_jobs, run_jobs
+from falcon.agent.classification.ai_groups import MAX_ATTEMPTS, Job, pending_jobs, run_jobs
 from falcon.agent.classification.email_classifier import EmailVerdict
 from falcon.backend.ingestion.models import ParsedEmail
 from falcon.backend.ingestion.repository import IngestionRepository
@@ -372,3 +372,34 @@ def test_holdout_content_never_reaches_model_and_rerun_calls_nothing(
         assert all(secret not in prompt for prompt in prompts)
     assert repo.get_many([shared, held]) == {}
     assert _jobs(conn) == []
+
+
+def test_runs_with_only_errors_never_exhaust_attempts(
+    conn: Connection[DictRow], repo: AiGroupRepository
+) -> None:
+    """Mục 7: nhiều lượt nhỏ toàn lỗi không tính `attempts`, email vẫn được chọn lại."""
+    fresh = _add(conn, ["AE-1"], days_ago=1)
+    retried = _add(conn, ["AE-2"], days_ago=2)
+    repo.save(_ai(retried, "error"))
+
+    async def classify(prompt: str, model: str) -> EmailVerdict:
+        raise RuntimeError("hết hạn mức")
+
+    for _ in range(MAX_ATTEMPTS + 1):
+        jobs = _jobs(conn)
+        assert _ids(jobs) == [fresh, retried]
+        summary = asyncio.run(
+            run_jobs(
+                jobs,
+                DIRECTORY,
+                model="haiku",
+                rubric=None,
+                classify_fn=classify,
+                save=repo.save,
+            )
+        )
+        assert (summary.error, summary.aborted) == (2, False)
+
+    stored = repo.get_many([fresh, retried])
+    assert fresh not in stored
+    assert stored[retried].attempts == 1

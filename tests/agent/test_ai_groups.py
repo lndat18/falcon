@@ -192,6 +192,25 @@ def test_one_error_does_not_stop_others_and_is_saved_last() -> None:
     assert error.prompt_version == PROMPT_VERSION
 
 
+@pytest.mark.parametrize("count", [1, 2, 4])
+def test_small_run_without_success_saves_no_error_row(count: int) -> None:
+    """Mục 7: lượt 1-4 email toàn lỗi không bị dừng nhưng cũng không lưu dòng `error`."""
+    ids = list(range(1, count + 1))
+    model = Model(failing=set(ids))
+    summary = _run(ids, model)
+    assert _counts(summary) == (0, 0, count, False)
+    assert model.calls == ids
+    assert model.saved == []
+
+
+def test_uncertain_counts_as_success_for_saving_errors() -> None:
+    """Mục 7: `uncertain` cũng là gọi model thành công, nên dòng `error` được lưu."""
+    model = Model(failing={1}, answers={2: _verdict(2, None)})
+    summary = _run([1, 2], model)
+    assert _counts(summary) == (0, 1, 1, False)
+    assert [(g.email_id, g.status) for g in model.saved] == [(2, "uncertain"), (1, "error")]
+
+
 def test_five_consecutive_errors_abort_and_save_no_error_row() -> None:
     """Mục 7, 9: năm lỗi liên tiếp dừng lượt, không lưu dòng `error` (không tăng `attempts`)."""
     ids = list(range(1, 11))
