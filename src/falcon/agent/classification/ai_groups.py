@@ -104,8 +104,9 @@ async def run_jobs(
 ) -> RunSummary:
     """Gọi model cho từng email và lưu kết quả ngay khi có.
 
-    Năm email lỗi liên tiếp (theo thứ tự hoàn thành) thì dừng lượt, và các lỗi của lượt đó không
-    được lưu: thường là hết hạn mức hoặc mất mạng, không phải lỗi của riêng email nào.
+    Năm email lỗi liên tiếp (theo thứ tự hoàn thành) thì dừng lượt. Lỗi của lượt bị dừng, hoặc của
+    lượt không có lần gọi nào thành công, không được lưu: thường là hết hạn mức hoặc mất mạng,
+    không phải lỗi của riêng email nào.
 
     Args:
         jobs: Kết quả `pending_jobs`.
@@ -154,7 +155,8 @@ async def run_jobs(
 
     # gather thay vì TaskGroup: lỗi của `save` ra ngoài nguyên loại, không bọc ExceptionGroup.
     await asyncio.gather(*(worker() for _ in range(max(1, parallel))))
-    if not summary.aborted:
+    # Không có lần gọi nào thành công thì chưa chắc dịch vụ đang sống: đừng tính vào attempts.
+    if not summary.aborted and (summary.classified or summary.uncertain):
         for error in errors:
             save(error)
     return summary
