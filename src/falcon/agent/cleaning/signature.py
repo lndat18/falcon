@@ -30,6 +30,7 @@ _CONTENT = re.compile(
     r"|^\s*P\.?\s?S\b|\?\s*$|\b(?:please|pls|kindly)\b",
     re.IGNORECASE,
 )
+_MAX_BLOCK_LINES = 40
 _PHONE_LABEL = re.compile(r"fax|tel|phone|mobile|cell|direct|office|\b[mtp]\s*:", re.IGNORECASE)
 
 
@@ -66,11 +67,48 @@ def split_signature(body: str) -> tuple[str, str]:
         if not _CLOSER.fullmatch(lines[index]):
             continue
         rest = lines[index + 1 :]
-        if any(_SIGN.search(line) for line in rest):
-            content = [line for line in rest if _CONTENT.search(line)]
-            block = [lines[index], *(line for line in rest if not _CONTENT.search(line))]
-            return "\n".join([*lines[:index], *content]).strip(), "\n".join(block).strip()
+        if not any(_SIGN.search(line) for line in rest):
+            continue
+        content, block = _separate_content(rest)
+        if _too_long(block):
+            break
+        return (
+            "\n".join([*lines[:index], *content]).strip(),
+            "\n".join([lines[index], *block]).strip(),
+        )
     return body.strip(), ""
+
+
+def check_repeated_block(body: str, block: str) -> tuple[str, str]:
+    """Áp cùng điều kiện cho khối tìm bằng dòng lặp (cuối thư, không có câu chào).
+
+    Args:
+        body: Phần thân đứng trước khối.
+        block: Khối dòng lặp.
+
+    Returns:
+        `(thân, khối)`; khối rỗng và thân giữ nguyên cả thư nếu khối không giống chữ ký, quá dài,
+        hoặc cắt xong thì thư không còn nội dung.
+
+    """
+    whole = f"{body}\n{block}".strip()
+    lines = block.splitlines()
+    if not body.strip() or not any(_SIGN.search(line) for line in lines):
+        return whole, ""
+    content, rest = _separate_content(lines)
+    if _too_long(rest):
+        return whole, ""
+    return "\n".join([body, *content]).strip(), "\n".join(rest).strip()
+
+
+def _separate_content(lines: list[str]) -> tuple[list[str], list[str]]:
+    """`(dòng nội dung phải ở lại thân, dòng còn lại)`."""
+    content = [line for line in lines if _CONTENT.search(line)]
+    return content, [line for line in lines if not _CONTENT.search(line)]
+
+
+def _too_long(block: list[str]) -> bool:
+    return sum(1 for line in block if line.strip()) > _MAX_BLOCK_LINES
 
 
 def block_key(from_addr: str, block: str) -> str:

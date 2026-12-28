@@ -21,7 +21,8 @@ _HEADER_FIELD = re.compile(r"^\s*(?:Sent|Date|To|Subject|发送时间|收件人)
 _ANY_HEADER = re.compile(
     r"^\s*(?:From|Sent|Date|To|Cc|Bcc|Subject|发件人|发送时间|收件人|抄送|主题)\s*:", re.IGNORECASE
 )
-_ORIGINAL_MESSAGE = re.compile(r"^\s*-{2,}\s*Original Message\s*-{2,}\s*$", re.IGNORECASE)
+# Không neo cuối dòng: có webmail viết dính `From: ...` ngay sau dấu gạch.
+_ORIGINAL_MESSAGE = re.compile(r"^\s*-{2,}\s*Original Message\s*-{2,}", re.IGNORECASE)
 _UNDERSCORE_RULE = re.compile(r"^\s*_{10,}\s*$")
 _ON_DATE_LINE = re.compile(r"^\s*On\s.{5,}", re.IGNORECASE)
 _WROTE_END = re.compile(r"wrote:\s*$", re.IGNORECASE)
@@ -33,7 +34,9 @@ _DISCLAIMER_START = re.compile(
     r"has no intention to change our bank accounts"
     r"|^\s*All services and transactions are subject to"
     r"|\bThis e-?mail\b.*\bconfidential"
-    r"|CONFIDENTIALITY NOTICE",
+    r"|CONFIDENTIALITY NOTICE"
+    r"|We highly recommend you/your customer to purchase cargo insurance"
+    r"|Our office will be closed\b.{0,80}?\bin observance of\b",
     re.IGNORECASE,
 )
 _QUOTE_PREFIX = re.compile(r"^(?:>\s*)+")
@@ -58,17 +61,27 @@ def strip_disclaimers(body: str) -> str:
     """Bỏ các đoạn khuyến cáo đã biết và dòng kẻ; đoạn kết thúc ở dòng trống hoặc dòng kẻ."""
     kept: list[str] = []
     skipping = False
-    for line in body.splitlines():
+    lines = body.splitlines()
+    for index, line in enumerate(lines):
         if _RULER.match(line):
             skipping = False
             continue
         if not line.strip():
             skipping = False
-        elif skipping or _DISCLAIMER_START.search(line):
+        elif skipping or _starts_disclaimer(lines, index):
             skipping = True
             continue
         kept.append(line)
     return "\n".join(kept)
+
+
+def _starts_disclaimer(lines: list[str], index: int) -> bool:
+    """Dòng mở đầu đoạn đã biết; câu mở đầu có thể bị xuống dòng giữa chừng."""
+    if _DISCLAIMER_START.search(lines[index]):
+        return True
+    following = lines[index + 1] if index + 1 < len(lines) else ""
+    joined = f"{lines[index]} {following}"
+    return bool(_DISCLAIMER_START.search(joined)) and not _DISCLAIMER_START.search(following)
 
 
 def is_header_line(line: str) -> bool:

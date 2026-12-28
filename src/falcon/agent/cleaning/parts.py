@@ -13,7 +13,7 @@ from falcon.agent.cleaning.email_cleaner import (
     strip_disclaimers,
     strip_media_refs,
 )
-from falcon.agent.cleaning.signature import split_signature
+from falcon.agent.cleaning.signature import check_repeated_block, split_signature
 from falcon.backend.shipments.models import EmailView
 
 
@@ -51,6 +51,6 @@ def split_parts(emails: list[EmailView]) -> list[EmailParts]:
         body, block = split_signature(new)
         if not block:
             sender = email.from_addr.strip().lower()
-            body, block = split_trailing_repeats(new, repeated[sender])
+            body, block = check_repeated_block(*split_trailing_repeats(new, repeated[sender]))
         parts.append(EmailParts(new, body, block, quoted))
     return parts
