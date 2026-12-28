@@ -1,7 +1,8 @@
 """FastAPI app: danh sách shipment, chi tiết shipment, tải file đính kèm."""
 
 import re
-from datetime import UTC, date, datetime
+from collections import Counter
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
 from urllib.parse import parse_qs, quote
@@ -53,6 +54,8 @@ from falcon.frontend.formatting import (
     group_emails_by_day,
     stale_after,
 )
+from falcon.frontend.unassigned_kinds import KIND_LABELS, unassigned_kind
+from falcon.frontend.weekly import group_by_week, week_bounds, week_label, week_start
 
 _TEMPLATES_DIR = Path(__file__).parent / "templates"
 _STATIC_DIR = Path(__file__).parent / "static"
@@ -72,7 +75,7 @@ _VIEWABLE_TYPES = {
     "csv": "text/plain; charset=utf-8",
     "log": "text/plain; charset=utf-8",
 }
-UNASSIGNED_LIMIT = 500
+UNASSIGNED_LIMIT = 5000
 AttachmentId = Annotated[int, PathParam(ge=1, le=_MAX_BIGINT)]
 
 _EPOCH = datetime.min.replace(tzinfo=UTC)
@@ -115,30 +118,6 @@ def _redirect_target(shipments: list[ShipmentSummary], query: str) -> str | None
     if len(shipments) == 1:
         return shipments[0].code
     return None
-
-
-def list_kpis(shipments: list[ShipmentSummary], today: date) -> dict[str, int]:
-    """Tính số liệu thẻ KPI từ chính danh sách đang hiển thị (không truy vấn thêm).
-
-    Args:
-        shipments: Các lô ở trang danh sách (đã lọc nếu có `q`).
-        today: Ngày hiện tại theo múi giờ máy chạy web.
-
-    Returns:
-        `shipments`, `emails`, `unread`, `active_today` (lô có email gửi hôm nay), `files`.
-
-    """
-    return {
-        "shipments": len(shipments),
-        "emails": sum(s.email_count for s in shipments),
-        "unread": sum(s.unread_count for s in shipments),
-        "active_today": sum(
-            1
-            for s in shipments
-            if s.latest_sent_at and s.latest_sent_at.astimezone().date() == today
-        ),
-        "files": sum(s.attachment_count for s in shipments),
-    }
 
 
 _GOLD_PARTIES = (
@@ -261,11 +240,21 @@ def create_app(
             target = _redirect_target(shipments, q)
             if target is not None:
                 return RedirectResponse(f"/shipments/{quote(target)}", status_code=303)
+            today = date.today()
+            monday = week_start(today)
             context = {
                 "shipments": shipments,
+                "weeks": group_by_week(
+                    shipments, today, lambda s: s.latest_sent_at, open_all=bool(q)
+                ),
                 "q": q,
-                "kpi": list_kpis(shipments, date.today()),
+                "email_total": sum(s.email_count for s in shipments),
+                "unread_total": sum(s.unread_count for s in shipments),
             }
+            if not q:  # số trên thẻ là của toàn hộp thư, để cạnh danh sách đã lọc sẽ gây nhầm
+                context["week_title"] = week_label(monday, today)
+                context["this_week"] = repo.week_stats(*week_bounds(monday))
+                context["last_week"] = repo.week_stats(*week_bounds(monday - timedelta(days=7)))
             response = render(request, repo, "shipments.html", context)
         # Bấm Back từ trang chi tiết phải tải lại để cập nhật màu đã đọc.
         response.headers["Cache-Control"] = "no-store"
@@ -439,14 +428,32 @@ def create_app(
         return JSONResponse({"removed": removed})
 
     @app.get("/unassigned", response_class=HTMLResponse)
-    def list_unassigned(request: Request, q: str = Query(default="", max_length=64)) -> Response:
+    def list_unassigned(
+        request: Request,
+        q: str = Query(default="", max_length=64),
+        kind: str = Query(default="", max_length=32),
+    ) -> Response:
+        if kind and kind not in KIND_LABELS:
+            raise HTTPException(status_code=422, detail="Loại email không hợp lệ")
         with pool.connection() as conn:
             repo = ShipmentRepository(conn)
+            unassigned = repo.list_unassigned(q, UNASSIGNED_LIMIT)
+            counts = Counter(unassigned_kind(m.subject) for m in unassigned.items)
+            shown = [m for m in unassigned.items if not kind or unassigned_kind(m.subject) == kind]
             context = {
-                "unassigned": repo.list_unassigned(q, UNASSIGNED_LIMIT),
+                "unassigned": unassigned,
+                "shown": shown,
+                "weeks": group_by_week(
+                    shown, date.today(), lambda m: m.sent_at, open_all=bool(q or kind)
+                ),
+                "kinds": [
+                    (key.value, label, counts[key])
+                    for key, label in KIND_LABELS.items()
+                    if counts[key] or key == kind
+                ],
+                "kind": kind,
                 "q": q,
                 "limit": UNASSIGNED_LIMIT,
-                "today": date.today(),
             }
             response = render(request, repo, "unassigned.html", context)
         # Bấm Back từ trang chi tiết phải tải lại để cập nhật dấu đã đọc.

@@ -65,6 +65,15 @@ class EmailView(BaseModel):
     reference_ids: list[str] | None = None
 
 
+class WeekStats(BaseModel):
+    """Số liệu của một khoảng thời gian (thường là một tuần)."""
+
+    new_shipments: int
+    active_shipments: int
+    emails: int
+    unassigned: int
+
+
 class SyncStatus(BaseModel):
     """Kết quả lượt sync gần nhất do worker ghi lại."""
 

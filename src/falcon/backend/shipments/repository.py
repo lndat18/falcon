@@ -1,5 +1,7 @@
 """SQL chỉ đọc: danh sách shipment, email của một shipment, file đính kèm."""
 
+from datetime import datetime
+
 from psycopg import Connection
 from psycopg.rows import DictRow
 
@@ -13,6 +15,7 @@ from falcon.backend.shipments.models import (
     SyncStatus,
     UnassignedList,
     UnassignedSummary,
+    WeekStats,
 )
 
 # Cột dựng `EmailView`; tham số `%s` đầu tiên là danh sách folder "đã gửi".
@@ -87,6 +90,33 @@ class ShipmentRepository:
             (sorted(SENT_FOLDERS), pattern),
         ).fetchall()
         return [ShipmentSummary(**row) for row in rows]
+
+    def week_stats(self, start: datetime, end: datetime) -> WeekStats:
+        """Đếm lô và email có `start <= sent_at < end` trên toàn hộp thư.
+
+        Args:
+            start: Đầu khoảng (có múi giờ).
+            end: Cuối khoảng, không gồm.
+
+        Returns:
+            Lô mới (email đầu tiên nằm trong khoảng), lô hoạt động, email thuộc lô (email chung
+            nhiều lô tính một lần) và email chưa có mã.
+
+        """
+        row = self._conn.execute(
+            "WITH w AS (SELECT e.id, se.shipment_id FROM emails e "
+            "  LEFT JOIN shipment_emails se ON se.email_id = e.id "
+            "  WHERE e.sent_at >= %(start)s AND e.sent_at < %(end)s) "
+            "SELECT count(DISTINCT w.shipment_id) AS active_shipments, "
+            "count(DISTINCT w.id) FILTER (WHERE w.shipment_id IS NOT NULL) AS emails, "
+            "count(DISTINCT w.id) FILTER (WHERE w.shipment_id IS NULL) AS unassigned, "
+            "count(DISTINCT w.shipment_id) FILTER (WHERE NOT EXISTS ("
+            "  SELECT 1 FROM shipment_emails o JOIN emails oe ON oe.id = o.email_id "
+            "  WHERE o.shipment_id = w.shipment_id AND oe.sent_at < %(start)s)) AS new_shipments "
+            "FROM w",
+            {"start": start, "end": end},
+        ).fetchone()
+        return WeekStats.model_validate(row)
 
     def get_shipment_detail(self, code: str) -> ShipmentDetail | None:
         """Lấy shipment và các email của nó theo `sent_at` giảm dần (mới nhất trước).
