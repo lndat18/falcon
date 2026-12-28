@@ -59,6 +59,22 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
 
+  # Gán nhóm bằng Haiku cho email code bỏ trống (ai_groups_spec.md). Gửi nội dung email cho Claude;
+  # cần CLAUDE_CODE_OAUTH_TOKEN trong .env. Lỗi ở đây không ảnh hưởng sync và web.
+  classify:
+    <<: *app
+    command: ["classify", "run", "--loop", "--rubric", "v002"]
+    restart: unless-stopped
+    user: "${FALCON_UID:-1000}:${FALCON_GID:-1000}"
+    environment:
+      # Ghi đè cả khối `environment` (YAML thay cả khối): liệt kê lại các biến chung.
+      DATABASE_URL: postgresql://${POSTGRES_USER:-falcon}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-falcon}
+      DATA_DIR: /data
+      TZ: ${TZ:-America/New_York}
+      CLAUDE_CONFIG_DIR: /tmp/claude  # uid này không có thư mục home trong image
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
   web:
     <<: *app
     command: ["web", "--host", "0.0.0.0"]

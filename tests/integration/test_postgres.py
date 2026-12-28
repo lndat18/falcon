@@ -76,8 +76,8 @@ def _count(conn: Connection[DictRow], table: str) -> int:
 
 
 def test_migrate_creates_tables_and_is_rerunnable(conn: Connection[DictRow]) -> None:
-    assert pending_migrations(conn) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
-    assert apply_migrations(conn) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+    assert pending_migrations(conn) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+    assert apply_migrations(conn) == [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
     assert apply_migrations(conn) == []
     assert pending_migrations(conn) == []
     tables = {

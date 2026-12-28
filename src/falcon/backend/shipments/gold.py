@@ -107,6 +107,14 @@ class GoldRepository:
         ).fetchone()
         return bool(row["holdout"]) if row else False
 
+    def holdout_email_ids(self) -> set[int]:
+        """Id mọi email nằm trong ít nhất một shipment giữ riêng."""
+        rows = self._conn.execute(
+            "SELECT DISTINCT se.email_id FROM shipment_emails se "
+            "JOIN gold_shipments g ON g.shipment_id = se.shipment_id WHERE g.holdout"
+        ).fetchall()
+        return {int(row["email_id"]) for row in rows}
+
     def list_gold_shipments(self) -> list[GoldShipment]:
         """Các shipment có ít nhất một email có nhãn, xếp theo mã."""
         rows = self._conn.execute(

@@ -96,11 +96,22 @@ class FakeGold:
         FakeGold.calls.append(("set_holdout", (code.upper(), holdout)))
 
 
+class NoAiGroups:
+    """`AiGroupRepository` rỗng: pool giả trả conn None (`ai_groups_spec.md` mục 7)."""
+
+    def __init__(self, conn: object) -> None:
+        pass
+
+    def get_for_shipment(self, code: str) -> dict[int, Any]:
+        return {}
+
+
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> TestClient:
     directory = PartyDirectory(domains={"x.com": Channel.AGENCY})
     monkeypatch.setattr("falcon.frontend.app.ShipmentRepository", FakeShipments)
     monkeypatch.setattr("falcon.frontend.app.GoldRepository", FakeGold)
+    monkeypatch.setattr("falcon.frontend.app.AiGroupRepository", NoAiGroups)
     monkeypatch.setattr("falcon.frontend.app.load_party_directory", lambda *a, **k: directory)
     FakeGold.labels = {}
     FakeGold.holdout = False
