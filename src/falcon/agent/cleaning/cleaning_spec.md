@@ -43,12 +43,18 @@ thân thư → bỏ mã ảnh → cắt thư cũ → tách khối chữ ký (cod
 **4.1. Mã ảnh.** Bỏ mọi `[cid:...]` và `[image: ...]`. Dòng chỉ còn khoảng trắng thì coi là dòng trống. Làm trước
 mọi bước khác.
 
+**4.1b. Đích của link.** Bỏ phần `<http://...>`, `<https://...>`, `<mailto:...>` (kể cả khi bị xuống dòng giữa
+link), giữ chữ đứng trước. Link viết trần, không nằm trong `<...>`, được giữ. `<địa chỉ@email>` không phải link.
+
 **4.2. Cắt thư cũ.** Dòng `-------- Original Message --------` có chữ dính liền phía sau (vd. `From: ...`) vẫn là điểm cắt. `split_reply` nhận thêm mẫu webmail: dòng `Sender:` mà trong 5 dòng sau có `Send Time:`. Các
 mẫu đang có giữ nguyên.
 
 **4.3. Khuyến cáo.** Bỏ đoạn khuyến cáo đã biết (cảnh báo đổi tài khoản ngân hàng, điều khoản dịch vụ, thông báo
 bảo mật), thông báo nghỉ lễ của Baylink ("Our office will be closed ... in observance of ..."), khuyến cáo mua bảo hiểm
 ("We highly recommend you/your customer to purchase cargo insurance") và dòng kẻ toàn `*`, `-`, `=`.
+Cũng bỏ: khuyến cáo mở đầu "The information contained in this email/e-mail ...", lời mời đánh giá dịch vụ
+("Has anyone from <công ty> impressed you ..."). Câu mở đầu vẫn nhận ra khi có `*` đứng trước (`*** All services
+...`). Lịch nghỉ lễ của bên ngoài được giữ (ảnh hưởng lịch lấy hàng).
 
 **4.4. Tách khối chữ ký.**
 
@@ -107,6 +113,7 @@ class SignatureFields(BaseModel):  # name, company, address, phone: str | None =
 **`agent/cleaning/email_cleaner.py`**
 
 - `strip_media_refs(body: str) -> str` (4.1).
+- `strip_link_targets(body: str) -> str` (4.1b); `split_parts` áp dụng cùng `strip_media_refs`.
 - `split_reply(body)` giữ chữ ký hàm, nhận thêm mẫu webmail (4.2).
 - `strip_disclaimers(body: str) -> str` (4.3). Đoạn đã biết nhận ra theo câu mở đầu: "... has no intention to change
   our bank accounts", "All services and transactions are subject to", "This e-mail/This email ... confidential",
