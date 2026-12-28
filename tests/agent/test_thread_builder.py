@@ -159,3 +159,13 @@ def test_emails_get_channel_and_direction_in_render() -> None:
         Direction.OUT,
     )
     assert 'channel="shipper" direction="out"' in result.render()
+
+
+def test_near_identical_emails_keep_their_body() -> None:
+    """`cleaning_spec.md` mục 4.4: thư gần giống nhau không có câu chào không bị cắt hết thân."""
+    body = "Cargo arrived at the warehouse.\nWe will update you."
+    emails = [_email(i, body, 8 + i, sender="ann@baylinkusa.com") for i in (1, 2, 3)]
+    result = build_extraction_input(ShipmentDetail(code="AE-1", emails=emails))
+    for email in result.emails:
+        assert email.body == body
+        assert email.signature == ""

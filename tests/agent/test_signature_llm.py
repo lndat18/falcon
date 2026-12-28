@@ -168,3 +168,16 @@ def test_resolve_does_not_log_block_content_mục_5(caplog: pytest.LogCaptureFix
 def test_extract_with_claude_is_async_mục_9() -> None:
     """`ExtractFn` trả `Awaitable`; không gọi Claude thật trong test."""
     assert inspect.iscoroutinefunction(extract_with_claude)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Cargo arrived.\nMaria Lopez\nZeta Freight LLC\nTel: 555-010-2233",
+        "Cargo arrived.\nWe will update you.",
+    ],
+    ids=["whole_email_repeats", "no_sign"],
+)
+def test_pending_blocks_none_for_repeated_content_mục_4_4(body: str) -> None:
+    emails = [mail(i, sender=MARIA, body=body) for i in (1, 2, 3)]
+    assert pending_blocks(emails, set()) == []

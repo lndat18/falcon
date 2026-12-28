@@ -257,3 +257,24 @@ def test_signature_line_external_without_fields_is_empty_mục_9(
     fields: SignatureFields | None,
 ) -> None:
     assert signature_line("Maria Lopez", MARIA, fields, internal=False) == ""
+
+
+# --- khối quá dài (mục 4.4) ---
+
+
+def _notes(count: int) -> str:
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    return "\n".join(f"Handling note {letters[i // 26]}{letters[i % 26]}" for i in range(count))
+
+
+def test_split_signature_long_block_is_content_mục_4_4() -> None:
+    text = f"Cargo is ready.\n\nRegards,\n{SIGNATURE}\n{_notes(60)}"
+    body, block = split_signature(text)
+    assert block == ""
+    assert body.strip() == text
+
+
+def test_split_signature_block_under_limit_is_cut_mục_4_4() -> None:
+    body, block = split_signature(f"Cargo is ready.\n\nRegards,\n{SIGNATURE}\n{_notes(20)}")
+    assert body.strip() == "Cargo is ready."
+    assert "Zeta Freight LLC" in block

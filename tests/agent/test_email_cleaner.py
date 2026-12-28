@@ -151,3 +151,45 @@ def test_strip_disclaimers_removes_rule_lines_mục_4_3(rule: str) -> None:
 def test_strip_disclaimers_keeps_ordinary_text_mục_4_3() -> None:
     body = "Rates are subject to change.\n\nPlease keep this quote confidential.\n- item A"
     assert strip_disclaimers(body) == body
+
+
+# --- lỗi gặp trên mẫu thật (cleaning_spec.md mục 4.2, 4.3) ---
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "-------- Original Message --------From: a@x.example",
+        "-----Original Message-----From: a@x.example",
+    ],
+)
+def test_split_reply_cuts_marker_glued_to_text_mục_4_2(marker: str) -> None:
+    new, quoted = split_reply(f"Weight 652 lbs\n\n{marker}\nold text")
+    assert new.strip() == "Weight 652 lbs"
+    assert quoted.startswith(marker)
+    assert "old text" in quoted
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "Our office will be closed on Friday, December 25, 2026 in observance of Christmas Day.",
+        "***We highly recommend you/your customer to purchase cargo insurance for this shipment.",
+        "We highly recommend you/your customer to purchase cargo insurance.",
+    ],
+    ids=["holiday", "insurance_stars", "insurance"],
+)
+def test_strip_disclaimers_removes_repeated_notices_mục_4_3(opening: str) -> None:
+    body = (
+        f"Pallet count is 3.\n\n{opening}\nSECOND-LINE of the same notice.\n\nCargo ships Friday."
+    )
+    result = strip_disclaimers(body)
+    assert opening not in result
+    assert "SECOND-LINE" not in result
+    assert "Pallet count is 3." in result
+    assert "Cargo ships Friday." in result
+
+
+def test_strip_disclaimers_keeps_real_closing_message_mục_4_3() -> None:
+    body = "Our office will be closed tomorrow, please pick up today."
+    assert strip_disclaimers(body) == body

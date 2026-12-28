@@ -279,3 +279,75 @@ def test_render_prompt_four_previous_raises_mục_3_3() -> None:
     blocks = _three()
     with pytest.raises(ValueError):  # noqa: PT011
         render_prompt(blocks[5], [blocks[4], blocks[3], blocks[2], blocks[1]])
+
+
+# --- thư gần giống nhau, không có câu chào (cleaning_spec.md mục 4.4) ---
+
+
+def _series(*lines: str, unique: bool = True) -> list[EmailView]:
+    """Ba thư cùng một người gửi nội bộ; `unique` thêm một dòng riêng ở đầu mỗi thư."""
+    return [
+        mail(
+            i,
+            sender=OPS,
+            from_name="Ni Operator",
+            body="\n".join([f"Shipment note {i}."] * unique + list(lines)),
+        )
+        for i in (1, 2, 3)
+    ]
+
+
+SIGN_LINES = ("Ni Operator", "Baylink Shipping Inc.", "Tel: 555-010-4455")
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        ("Cargo arrived at the warehouse.", "We will update you."),
+        ("Cargo arrived at the warehouse.", *SIGN_LINES),
+    ],
+    ids=["no_sign", "with_sign"],
+)
+def test_block_never_cuts_whole_repeated_email(lines: tuple[str, ...]) -> None:
+    """Không bao giờ cắt hết nội dung khi cả thư lặp lại."""
+    emails = _series(*lines, unique=False)
+    for email in emails:
+        text = _text(emails, email.id)
+        for line in lines:
+            assert line in text
+        assert "(không có nội dung mới)" not in text
+
+
+def test_block_repeated_tail_without_sign_is_not_cut() -> None:
+    """Khối do dòng lặp phải có dấu hiệu chữ ký."""
+    emails = _series("Cargo arrived at the warehouse.", "We will update you.")
+    text = _text(emails, 2)
+    assert "Cargo arrived at the warehouse." in text
+    assert "We will update you." in text
+    assert not _signature_lines(text)
+
+
+def test_block_repeated_content_lines_stay_in_body() -> None:
+    """Dòng nội dung trong đuôi lặp ở lại thân, chữ ký vẫn được thay."""
+    content = (
+        "Total weight: 1200 lbs",
+        "Rate: $450.00",
+        "Pickup appointment at 2:00 PM",
+        "Can the driver come early?",
+        "Please confirm receipt.",
+    )
+    text = _text(_series(*content, *SIGN_LINES), 2)
+    for line in content:
+        assert line in text
+    assert _signature_lines(text) == ["-- Ni Operator"]
+    assert "555-010-4455" not in text
+
+
+def test_block_long_repeated_tail_is_not_cut() -> None:
+    """Khối dài hơn 40 dòng không trống là nội dung."""
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    notes = [f"Handling note {letters[i // 26]}{letters[i % 26]}" for i in range(45)]
+    text = _text(_series(*notes, *SIGN_LINES), 2)
+    for line in (*notes, "Tel: 555-010-4455"):
+        assert line in text
+    assert not _signature_lines(text)
