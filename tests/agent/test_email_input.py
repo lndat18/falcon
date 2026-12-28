@@ -12,7 +12,8 @@ from falcon.agent.classification.email_input import (
     render_prompt,
 )
 from falcon.agent.cleaning.known_templates import PICKUP_REQUEST_MARKER
-from falcon.backend.shipments.models import EmailView
+from falcon.agent.cleaning.signature_llm import pending_blocks
+from falcon.backend.shipments.models import EmailView, SignatureFields
 
 from .classification_v3_data import DIRECTORY, KEN, MARIA, OPS, STRANGER, at, mail
 
@@ -109,8 +110,8 @@ def test_block_keeps_please_advise_list_mục_3_2() -> None:
     assert PICKUP_REQUEST_MARKER not in text
 
 
-def test_block_drops_trailing_repeats_boilerplate_mục_3_2() -> None:
-    """Mục 3.2: boilerplate và chữ ký lặp ở đuôi (theo người gửi, cả shipment) bị bỏ."""
+def test_block_repeated_tail_of_external_kept_without_fields() -> None:
+    """`cleaning_spec.md` mục 4.4, 9: khối tìm bằng dòng lặp, chưa rút trường thì giữ nguyên."""
     boiler = "Holiday notice: our office closes on the 25th for the festival."
     emails = [
         mail(i, sender=MARIA, to=[OPS], body=f"Real content number {i}.\n{boiler}")
@@ -118,37 +119,103 @@ def test_block_drops_trailing_repeats_boilerplate_mục_3_2() -> None:
     ]
     blocks = build_email_blocks(emails, DIRECTORY)
     for email_id in (1, 2, 3):
-        assert f"Real content number {email_id}." in blocks[email_id].text
-        assert "Holiday notice" not in blocks[email_id].text
+        text = blocks[email_id].text
+        assert f"Real content number {email_id}." in text
+        assert text.index("Real content") < text.index("Holiday notice")
+        assert not _signature_lines(text)
 
 
-def test_block_one_line_signature_mục_3_2() -> None:
-    """Mục 3.2: chữ ký rút một dòng `-- tên | công ty | email` (email cho người ngoài)."""
-    sig = "Regards,\nMaria Lopez\nZeta Freight LLC\nTel: 555-010-2233"
+def test_block_repeated_tail_of_internal_replaced_by_name() -> None:
+    """`cleaning_spec.md` mục 4.4, 9: không có câu chào kết thì dùng dòng lặp."""
+    tail = "Ni Operator\nBaylink Shipping Inc.\nTel: 555-010-4455"
     emails = [
-        mail(i, sender=MARIA, from_name="Maria Lopez", to=[OPS], body=f"Content {i}.\n{sig}")
+        mail(i, sender=OPS, from_name="Ni Operator", body=f"Content {i}.\n{tail}")
         for i in (1, 2, 3)
     ]
-    text = build_email_blocks(emails, DIRECTORY)[2].text
-    sig_lines = [line for line in text.splitlines() if line.startswith("-- ")]
-    assert len(sig_lines) == 1
-    assert "Maria Lopez" in sig_lines[0]
-    assert "Zeta Freight LLC" in sig_lines[0]
-    assert MARIA in sig_lines[0]
-    assert "Tel: 555-010-2233" not in text
-    assert "Regards," not in text
+    text = _text(emails, 2)
+    assert _signature_lines(text) == ["-- Ni Operator"]
+    assert "555-010-4455" not in text
 
 
-def test_block_internal_signature_has_no_address_mục_3_2() -> None:
-    """Mục 3.2: chữ ký nhân viên Baylink không kèm địa chỉ email."""
-    sig = "Best,\nNi Operator\nBaylink Shipping Inc."
-    emails = [
-        mail(i, sender=OPS, from_name="Ni Operator", body=f"Content {i}.\n{sig}") for i in (1, 2, 3)
+SIGNATURE = (
+    "Regards,\nMaria Lopez\nZeta Freight LLC\n12 Sample Road, Springfield, IL 60000\n"
+    "Tel: 555-010-2233\nFax: 555-010-9999\nwww.zeta.example"
+)
+FIELDS = SignatureFields(
+    company="Zeta Freight LLC",
+    address="12 Sample Road, Springfield, IL 60000",
+    phone="555-010-2233",
+)
+
+
+def _signature_lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.startswith("-- ")]
+
+
+def _maria(body: str) -> EmailView:
+    return mail(1, sender=MARIA, from_name="Maria Lopez", to=[OPS], body=body)
+
+
+def _known(email: EmailView, fields: SignatureFields) -> dict[str, SignatureFields]:
+    """Khóa theo `block_key` của khối mà `pending_blocks` lấy ra (mục 9)."""
+    ((key, _),) = pending_blocks([email], set())
+    return {key: fields}
+
+
+def test_block_one_line_signature_from_fields() -> None:
+    """`cleaning_spec.md` mục 1, 9: `-- tên | công ty | địa chỉ | điện thoại`."""
+    email = _maria(f"Cargo is ready.\n\n{SIGNATURE}")
+    blocks = build_email_blocks([email], DIRECTORY, signatures=_known(email, FIELDS))
+    text = blocks[1].text
+    assert _signature_lines(text) == [
+        "-- Maria Lopez | Zeta Freight LLC | 12 Sample Road, Springfield, IL 60000 | 555-010-2233"
     ]
-    text = build_email_blocks(emails, DIRECTORY)[3].text
-    sig_lines = [line for line in text.splitlines() if line.startswith("-- ")]
-    assert len(sig_lines) == 1
-    assert OPS not in sig_lines[0]
+    assert "Cargo is ready." in text
+    for gone in ("Regards,", "Tel:", "555-010-9999", "www.zeta.example"):
+        assert gone not in text
+
+
+@pytest.mark.parametrize("fields", [None, SignatureFields()], ids=["unknown", "empty"])
+def test_block_keeps_signature_block_without_fields(fields: SignatureFields | None) -> None:
+    """`cleaning_spec.md` mục 5, 9: chưa gọi hoặc không rút được thì giữ nguyên khối."""
+    email = _maria(f"Cargo is ready.\n\n{SIGNATURE}")
+    known = None if fields is None else _known(email, fields)
+    text = build_email_blocks([email], DIRECTORY, signatures=known)[1].text
+    assert not _signature_lines(text)
+    for line in SIGNATURE.splitlines():
+        assert line in text
+    assert text.index("Cargo is ready.") < text.index("Zeta Freight LLC")
+
+
+def test_block_internal_signature_is_name_only() -> None:
+    """`cleaning_spec.md` mục 1, 5: nhân viên Baylink chỉ tên, không cần gọi model."""
+    body = "Booked.\n\nBest,\nNi Operator\nBaylink Shipping Inc.\nTel: 555-010-4455"
+    text = _text([mail(1, sender=OPS, from_name="Ni Operator", body=body)], 1)
+    assert _signature_lines(text) == ["-- Ni Operator"]
+    assert "Booked." in text
+    assert "Baylink Shipping Inc." not in text
+    assert "555-010-4455" not in text
+
+
+def test_block_keeps_cargo_line_below_signature() -> None:
+    """`cleaning_spec.md` mục 4.4."""
+    email = _maria(f"Cargo is ready.\n\n{SIGNATURE}\nP.S. 2 pallets, 1200 lbs")
+    text = build_email_blocks([email], DIRECTORY, signatures=_known(email, FIELDS))[1].text
+    assert "P.S. 2 pallets, 1200 lbs" in text
+    assert len(_signature_lines(text)) == 1
+
+
+def test_block_strips_media_disclaimers_and_webmail_quote() -> None:
+    """`cleaning_spec.md` mục 4.1-4.3, 6."""
+    body = (
+        "Cargo is ready. [cid:image001.png@01DB] [image: logo]\n\n"
+        "CONFIDENTIALITY NOTICE: SECRET-NOTICE.\n\n"
+        "Sender: Ann\nSend Time: Monday\nReceiver: ops\nSubject: AE-100\n\nOLD-QUOTED line"
+    )
+    text = _text([_maria(body)], 1)
+    assert "Cargo is ready." in text
+    for gone in ("[cid:", "[image:", "SECRET-NOTICE", "Send Time:", "OLD-QUOTED"):
+        assert gone not in text
 
 
 def test_internal_addresses_param_mục_3_3() -> None:

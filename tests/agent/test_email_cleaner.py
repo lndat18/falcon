@@ -6,6 +6,8 @@ from falcon.agent.cleaning.email_cleaner import (
     find_repeated_lines,
     normalize_line,
     split_reply,
+    strip_disclaimers,
+    strip_media_refs,
     strip_trailing_repeats,
 )
 
@@ -62,3 +64,90 @@ def test_is_header_line() -> None:
     assert is_header_line("> Subject: Re: AE-1")
     assert is_header_line("CC: SERAPHINE VN; lm03")
     assert not is_header_line("Total weight: 652 lbs")
+
+
+# --- cleaning_spec.md mục 4.1-4.3 ---
+
+
+def test_strip_media_refs_removes_image_codes_mục_4_1() -> None:
+    body = (
+        "Hello [cid:image001.png@01DB0000.11112222] team\n"
+        "  [cid:logo.jpg@abc]  \n"
+        "Bye[image: company logo]\n"
+    )
+    result = strip_media_refs(body)
+    assert "[cid:" not in result
+    assert "[image:" not in result
+    lines = [line.strip() for line in result.splitlines()]
+    assert " ".join(lines[0].split()) == "Hello team"
+    assert lines[1:3] == ["", "Bye"]
+
+
+def test_strip_media_refs_keeps_other_brackets_mục_4_1() -> None:
+    body = "Ref [PO 123] and [urgent]"
+    assert strip_media_refs(body) == body
+
+
+WEBMAIL = (
+    "Sender: Ann <ann@zeta.example>\nSend Time: 2026-12-07 10:00\n"
+    "Receiver: ops@baylinkusa.com\nSubject: AE-1\n\nold text"
+)
+
+
+def test_split_reply_cuts_webmail_quote_mục_4_2() -> None:
+    new, quoted = split_reply(f"Weight 652 lbs\n\n{WEBMAIL}")
+    assert new.strip() == "Weight 652 lbs"
+    assert quoted.startswith("Sender:")
+    assert "old text" in quoted
+
+
+@pytest.mark.parametrize(("gap", "cut"), [(4, True), (5, False)])
+def test_split_reply_webmail_send_time_within_five_lines_mục_4_2(gap: int, cut: bool) -> None:
+    filler = "".join(f"line {i}\n" for i in range(gap))
+    body = f"new\nSender: Ann\n{filler}Send Time: Monday\nrest"
+    assert bool(split_reply(body)[1]) is cut
+
+
+def test_split_reply_sender_without_send_time_is_content_mục_4_2() -> None:
+    body = "Sender: our warehouse team\nSubject: nothing else"
+    assert split_reply(body) == (body, "")
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "Zeta Freight has no intention to change our bank accounts.",
+        "All services and transactions are subject to our standard terms.",
+        "This e-mail and any attachments are confidential.",
+        "This email is strictly confidential.",
+        "CONFIDENTIALITY NOTICE: private message.",
+    ],
+)
+def test_strip_disclaimers_removes_known_paragraph_mục_4_3(opening: str) -> None:
+    body = (
+        f"Pallet count is 3.\n\n{opening}\nSECOND-LINE of the same paragraph.\n\n"
+        "Cargo ships Friday."
+    )
+    result = strip_disclaimers(body)
+    assert opening not in result
+    assert "SECOND-LINE" not in result
+    assert "Pallet count is 3." in result
+    assert "Cargo ships Friday." in result
+
+
+def test_strip_disclaimers_paragraph_ends_at_rule_line_mục_4_3() -> None:
+    body = "CONFIDENTIALITY NOTICE: private.\nMore notice.\n**********\nCargo ships Friday."
+    assert strip_disclaimers(body).strip() == "Cargo ships Friday."
+
+
+@pytest.mark.parametrize("rule", ["**********", "----------", "=========="])
+def test_strip_disclaimers_removes_rule_lines_mục_4_3(rule: str) -> None:
+    result = strip_disclaimers(f"Pallet 1\n{rule}\nPallet 2")
+    assert rule not in result
+    assert "Pallet 1" in result
+    assert "Pallet 2" in result
+
+
+def test_strip_disclaimers_keeps_ordinary_text_mục_4_3() -> None:
+    body = "Rates are subject to change.\n\nPlease keep this quote confidential.\n- item A"
+    assert strip_disclaimers(body) == body

@@ -2,8 +2,10 @@
 
 from datetime import UTC, datetime
 
+from falcon.agent.cleaning.signature_llm import pending_blocks
 from falcon.agent.extraction import build_extraction_input
 from falcon.backend.shipments import AttachmentInfo, EmailView, ShipmentDetail
+from falcon.backend.shipments.models import SignatureFields
 from falcon.backend.shipments.parties import Channel, Direction, PartyDirectory
 
 SIGNATURE = "Laura Bennett\nTel: 312-555-0101\nAcme Group"
@@ -38,26 +40,62 @@ def test_emails_are_ordered_oldest_first() -> None:
     assert [e.id for e in build_extraction_input(shipment).emails] == [1, 2]
 
 
+def _signatures(emails: list[EmailView], fields: SignatureFields) -> dict[str, SignatureFields]:
+    return {key: fields for key, _ in pending_blocks(emails, set())}
+
+
+ACME = SignatureFields(company="Acme Group", phone="312-555-0101")
+
+
 def test_signature_replaced_by_compact_line_in_every_email() -> None:
     emails = [_email(i, f"nội dung {i}\n\n{SIGNATURE}", 8 + i) for i in range(1, 5)]
-    result = build_extraction_input(ShipmentDetail(code="AE-1", emails=emails))
+    result = build_extraction_input(
+        ShipmentDetail(code="AE-1", emails=emails), signatures=_signatures(emails, ACME)
+    )
     for number, email in enumerate(result.emails, start=1):
         assert email.body == f"nội dung {number}"
-        assert email.signature == "Laura Bennett | Acme Group | laura@acme.example | 312-555-0101"
+        assert email.signature == "Laura Bennett | Acme Group | 312-555-0101"
+    assert "-- Laura Bennett | Acme Group | 312-555-0101" in result.render()
 
 
-def test_internal_sender_signature_drops_address() -> None:
+def test_signature_block_stays_in_body_without_fields() -> None:
+    """`cleaning_spec.md` mục 9: không có dòng chữ ký thì khối nằm lại cuối thân."""
+    body = f"652 lbs\n\nRegards,\n{SIGNATURE}"
+    result = build_extraction_input(ShipmentDetail(code="AE-1", emails=[_email(1, body, 9)]))
+    (email,) = result.emails
+    assert email.signature == ""
+    assert email.body.startswith("652 lbs")
+    for line in ("Regards,", "Tel: 312-555-0101", "Acme Group"):
+        assert line in email.body
+    assert "\n-- " not in result.render()
+
+
+def test_internal_sender_signature_is_name_only() -> None:
     signature = (
-        "Ann\nBAYLINK SHIPPING INC.\n1 SAMPLE AVE, SUITE 100\n"
+        "Regards,\nAnn\nBAYLINK SHIPPING INC.\n1 SAMPLE AVE, SUITE 100\n"
         "SPRINGFIELD, NY 10000 USA\nTel: 1-212-555-0100"
     )
-    emails = [
-        _email(i, f"nội dung {i}\n\n{signature}", 8 + i, sender="ann@baylinkusa.com")
-        for i in range(1, 4)
-    ]
-    result = build_extraction_input(ShipmentDetail(code="AE-1", emails=emails))
-    assert "SPRINGFIELD" not in result.emails[0].signature
-    assert "Baylink Shipping Inc." in result.emails[0].signature
+    email = _email(1, f"nội dung\n\n{signature}", 9, sender="ann@baylinkusa.com")
+    result = build_extraction_input(ShipmentDetail(code="AE-1", emails=[email]))
+    assert result.emails[0].signature == "Ann"
+    assert result.emails[0].body == "nội dung"
+
+
+def test_media_refs_and_disclaimers_removed() -> None:
+    """`cleaning_spec.md` mục 4.1, 4.3, 6."""
+    body = "652 lbs [cid:image001.png@01DB]\n\nCONFIDENTIALITY NOTICE: SECRET-NOTICE."
+    text = build_extraction_input(ShipmentDetail(code="AE-1", emails=[_email(1, body, 9)])).render()
+    assert "652 lbs" in text
+    assert "[cid:" not in text
+    assert "SECRET-NOTICE" not in text
+
+
+def test_webmail_quote_goes_to_quoted_extra() -> None:
+    """`cleaning_spec.md` mục 1, 4.2: dòng trích dẫn chưa từng thấy vẫn được giữ."""
+    body = "OK.\n\nSender: Ann\nSend Time: Monday\nSubject: AE-1\n\nOriginal: 2649 lbs"
+    result = build_extraction_input(ShipmentDetail(code="AE-1", emails=[_email(1, body, 9)]))
+    assert result.emails[0].body == "OK."
+    assert "2649 lbs" in result.emails[0].quoted_extra
 
 
 def test_quote_of_known_email_is_dropped() -> None:

@@ -1,7 +1,8 @@
 """Lệnh `falcon classify run|report` (`ai_groups_spec.md` mục 8) với chỗ ghép giả.
 
 `falcon.cli` dùng các tên `make_dict_connection`, `pending_migrations`, `AiGroupRepository`,
-`pending_jobs`, `run_jobs`, `load_party_directory`.
+`pending_jobs`, `run_jobs`, `load_party_directory`, và cho bước rút chữ ký
+(`cleaning_spec.md` mục 9) `SignatureRepository`, `extract_with_claude`.
 """
 
 import asyncio
@@ -16,7 +17,7 @@ from typer.testing import CliRunner
 
 from falcon.agent.classification.ai_groups import Job, RunSummary
 from falcon.backend.shipments.ai_groups import AiGroup
-from falcon.backend.shipments.models import EmailView
+from falcon.backend.shipments.models import EmailView, SignatureFields
 from falcon.backend.shipments.parties import Channel, PartyDirectory
 from falcon.cli import app
 
@@ -63,6 +64,24 @@ class FakeAi:
         return list(FakeAi.labeled)
 
 
+class FakeSignatures:
+    saved: ClassVar[dict[str, SignatureFields]] = {}
+    broken: ClassVar[bool] = False
+
+    def __init__(self, conn: object) -> None:
+        if FakeSignatures.broken:
+            raise RuntimeError("SECRET-DB")
+
+    def get(self, keys: object) -> dict[str, SignatureFields]:
+        return dict(FakeSignatures.saved)
+
+    def all_keys(self) -> set[str]:
+        return set(FakeSignatures.saved)
+
+    def save(self, key: str, fields: SignatureFields, model: str) -> None:
+        FakeSignatures.saved[key] = fields
+
+
 def _group(email_id: int = 1) -> AiGroup:
     return AiGroup.model_validate(
         {
@@ -84,6 +103,9 @@ class Env:
     def __init__(self) -> None:
         self.pending: list[dict[str, Any]] = []
         self.runs: list[dict[str, Any]] = []
+        self.events: list[str] = []
+        self.blocks: list[str] = []
+        self.extract_fails = False
         email = EmailView(
             id=1,
             subject="SECRET-SUBJECT",
@@ -113,11 +135,25 @@ class Env:
         classify_fn: object,
         save: Callable[[AiGroup], None],
         parallel: int = 4,
+        **_: object,  # spec không định cách truyền chữ ký vào `run_jobs`
     ) -> RunSummary:
+        self.events.append("run_jobs")
         self.runs.append({"jobs": list(jobs), "model": model, "rubric": rubric})
         for job in jobs:
             save(_group(job.email_id))
         return RunSummary(classified=len(jobs), uncertain=0, error=0, aborted=False)
+
+    async def extract(self, block: str, model: str) -> SignatureFields:
+        self.events.append("extract")
+        self.blocks.append(block)
+        if self.extract_fails:
+            raise RuntimeError("SECRET-ERROR")
+        return SignatureFields(company="Zeta Freight LLC")
+
+    def add_signature(self) -> None:
+        body = "SECRET-BODY\n\nRegards,\nPat\nZeta Freight LLC\nTel: 555-010-2233"
+        email = self.jobs[0].emails[0].model_copy(update={"body_text": body})
+        self.jobs = [Job("AE-1", 1, [email])]
 
 
 @pytest.fixture
@@ -137,8 +173,13 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
     monkeypatch.setattr("falcon.cli.AiGroupRepository", FakeAi, raising=False)
     monkeypatch.setattr("falcon.cli.pending_jobs", state.pending_jobs, raising=False)
     monkeypatch.setattr("falcon.cli.run_jobs", state.run_jobs, raising=False)
+    monkeypatch.setattr("falcon.cli.SignatureRepository", FakeSignatures, raising=False)
+    monkeypatch.setattr("falcon.cli.extract_with_claude", state.extract, raising=False)
+    monkeypatch.setattr("falcon.agent.cleaning.signature_llm.extract_with_claude", state.extract)
     FakeAi.saved = []
     FakeAi.labeled = []
+    FakeSignatures.saved = {}
+    FakeSignatures.broken = False
     return state
 
 
@@ -236,3 +277,38 @@ def test_report_with_rows(env: Env) -> None:
     assert "high" in result.output
     assert "SECRET" not in result.output
     assert env.runs == []
+
+
+def test_run_extracts_signatures_before_classifying(env: Env) -> None:
+    """`cleaning_spec.md` mục 5, 9: rút chữ ký cho email của các job trước khi phân nhóm."""
+    env.add_signature()
+    result = run("run", "--rubric", "v001")
+    assert result.exit_code == 0, result.output
+    assert env.events == ["extract", "run_jobs"]
+    assert "Zeta Freight LLC" in env.blocks[0]
+    assert "SECRET-BODY" not in env.blocks[0]
+    assert [f.company for f in FakeSignatures.saved.values()] == ["Zeta Freight LLC"]
+    assert "SECRET" not in result.output
+    assert "Zeta" not in result.output
+
+
+def test_run_continues_when_extraction_fails(env: Env) -> None:
+    """`cleaning_spec.md` mục 9: lỗi rút chữ ký không làm dừng phân nhóm."""
+    env.add_signature()
+    env.extract_fails = True
+    result = run("run", "--rubric", "v001")
+    assert result.exit_code == 0, result.output
+    assert env.events == ["extract", "run_jobs"]
+    assert FakeSignatures.saved == {}
+    assert [g.email_id for g in FakeAi.saved] == [1]
+    assert "SECRET" not in result.output
+
+
+def test_run_continues_when_signature_store_fails(env: Env) -> None:
+    """`cleaning_spec.md` mục 9: lỗi ở bước rút chữ ký không làm dừng phân nhóm."""
+    env.add_signature()
+    FakeSignatures.broken = True
+    result = run("run", "--rubric", "v001")
+    assert result.exit_code == 0, result.output
+    assert [g.email_id for g in FakeAi.saved] == [1]
+    assert "SECRET" not in result.output
