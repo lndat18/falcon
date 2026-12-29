@@ -285,3 +285,82 @@ def test_strip_disclaimers_removes_search_notes_footer_mục_4_3() -> None:
 )
 def test_strip_disclaimers_keeps_other_warning_and_notes_mục_4_3(body: str) -> None:
     assert strip_disclaimers(body) == body
+
+
+# --- cleaning_spec.md mục 4.3: mẫu hai vế chỉ khớp trong cùng một câu ---
+
+
+@pytest.mark.parametrize("end", [".", "!", "?"])
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("This email is to confirm pickup of the cargo", "Our rate stays confidential between us."),
+        ("This e-mail covers the booking", "Please keep the price confidential."),
+        ("Member of our team will meet the driver", "The dock network is down today."),
+    ],
+    ids=["email_confidential", "e_mail_confidential", "member_network"],
+)
+@pytest.mark.parametrize("separator", [" ", "\n"], ids=["one_line", "two_lines"])
+def test_strip_disclaimers_keeps_parts_in_different_sentences_mục_4_3(
+    first: str, second: str, end: str, separator: str
+) -> None:
+    body = f"{first}{end}{separator}{second}\nCargo ships Friday."
+    assert strip_disclaimers(body) == body
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "This email is to confirm pickup of the cargo.\n"
+        "Our rate stays confidential between us.\n"
+        "Cargo ships Friday.",
+        "Member of our team will meet the driver.\n"
+        "The dock network is down today.\n"
+        "Cargo ships Friday.",
+    ],
+    ids=["email_confidential", "member_network"],
+)
+def test_strip_disclaimers_keeps_three_line_email_mục_4_3(body: str) -> None:
+    assert strip_disclaimers(body) == body
+
+
+# Đoạn chèn giữa hai vế, dài hơn hẳn 120 ký tự và không có dấu kết câu.
+LONG_GAP = "with the pallet count and dock door for the driver, " * 3
+
+
+@pytest.mark.parametrize(
+    "sentence",
+    [
+        f"This email is sent {LONG_GAP}and the rate is confidential.",
+        f"Member of our team arrives {LONG_GAP}before the network check.",
+    ],
+    ids=["email_confidential", "member_network"],
+)
+def test_strip_disclaimers_keeps_parts_over_120_chars_apart_mục_4_3(sentence: str) -> None:
+    body = f"{sentence}\nCargo ships Friday."
+    assert strip_disclaimers(body) == body
+
+
+@pytest.mark.parametrize(
+    "notice",
+    [
+        "This e-mail and any attachments are confidential.",
+        "This email, including every file sent with it, is intended only for the addressee "
+        "and is confidential.",
+        "This e-mail and any attachments\nare confidential.",
+        "This email and the files sent with it are strictly\nconfidential and privileged.",
+        "Member of Zeta Global Logistics Network",
+        "Member of the Zeta Global Freight\nForwarders Network.",
+    ],
+    ids=[
+        "email_one_line",
+        "email_long_sentence",
+        "email_wrapped",
+        "email_wrapped_long",
+        "member_one_line",
+        "member_wrapped",
+    ],
+)
+def test_strip_disclaimers_removes_single_sentence_notice_mục_4_3(notice: str) -> None:
+    body = f"Pallet count is 3.\n\n{notice}\n\nCargo ships Friday."
+    assert strip_disclaimers(body) == "Pallet count is 3.\n\n\nCargo ships Friday."
