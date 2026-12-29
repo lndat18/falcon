@@ -128,7 +128,8 @@ có nhóm thiếu một trong `length/width/height`. `weight`: không có `total
 thiếu `weight_each`).
 
 `total_weight_lb`: mọi nhóm có `quantity` và `weight_each` thì là tổng `quantity × weight_each`; không thì
-`total_weight`. `kg` đổi bằng `LB_PER_KG = 2.20462`; đơn vị `None` coi là `lb`. Không tính được: `None`.
+`total_weight`. Ngoại lệ (email thắng chứng từ): `total_weight` lấy từ email (`filename is None`) mà có `quantity` hoặc
+`weight_each` lấy từ file thì trả `total_weight`. `kg` đổi bằng `LB_PER_KG = 2.20462`; đơn vị `None` coi là `lb`. Không tính được: `None`.
 
 Migration `014_pickup_extractions.sql`: bảng `pickup_extractions` (`shipment_id` PK → `shipments` ON DELETE CASCADE,
 `info jsonb`, `model`, `prompt_version`, `guide_version` text, `created_at timestamptz`).
@@ -176,9 +177,14 @@ def build_pickup_input(shipment: ShipmentDetail, *, gold, ai, directory, signatu
 - `merge_documents`: trường của `body` trống thì lấy của `documents` (kể cả đơn vị đi theo giá trị); cả hai có mà
   khác (sau gộp khoảng trắng, không phân biệt hoa thường, số so theo giá trị) thì giữ `body`, thêm conflict bắt đầu
   bằng tên trường. `packages`: `body` không có thì lấy của `documents`; số nhóm bằng nhau thì gộp từng trường theo vị
-  trí; khác số nhóm thì giữ `body` và thêm conflict `packages`. `conflicts` và `skipped_files` của hai bên nối lại.
+  trí; khác số nhóm thì giữ `body` và thêm conflict `packages`.
+  **Đơn vị** (kích thước, `weight_each`, `total_weight`): khi `body` đã có giá trị trong nhóm và đơn vị hai bên khác
+  nhau (kể cả một bên `None`), không điền trường nào của nhóm từ `documents`, thêm conflict bắt đầu bằng tên trường;
+  đơn vị của `body` giữ nguyên. Sau khi gộp, kiểm lại tổng cân như `check_values`: lệch quá 5% thì thêm conflict
+  `total_weight`.
+  `conflicts` và `skipped_files` của hai bên nối lại.
 - `extract_pickup`: lượt 1 `call(..., documents=[])`; đổi `RawPickup` sang `PickupInfo` (`#n` → `email_id`, `#n` lạ →
-  `email_id=None`); `check_values`. Còn `missing_required` và có `data.documents` thì lượt 2 (gửi `documents`, prompt
+  `email_id=None`; bỏ qua `file` ở lượt này); `check_values`. Còn `missing_required` và có `data.documents` thì lượt 2 (gửi `documents`, prompt
   nêu các trường thiếu, kèm `pickup_documents.md`), `check_values`, `merge_documents`. Cuối cùng gán `missing`,
   nối `skipped_files`. Lượt 1 lỗi: `RuntimeError`. Lượt 2 lỗi: giữ kết quả lượt 1, thêm conflict `documents: ...`
   (không chép nội dung email vào thông báo).
