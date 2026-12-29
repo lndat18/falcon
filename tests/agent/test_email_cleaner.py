@@ -364,3 +364,61 @@ def test_strip_disclaimers_keeps_parts_over_120_chars_apart_mục_4_3(sentence: 
 def test_strip_disclaimers_removes_single_sentence_notice_mục_4_3(notice: str) -> None:
     body = f"Pallet count is 3.\n\n{notice}\n\nCargo ships Friday."
     assert strip_disclaimers(body) == "Pallet count is 3.\n\n\nCargo ships Friday."
+
+
+# --- cleaning_spec.md mục 4.3: câu mở đầu "This email ... intended only/solely for" ---
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "This email is intended only for the named recipient.",
+        "This e-mail is intended solely for the addressee.",
+        "This email and any attachments are intended only for the named recipient.",
+        "The contents of this e-mail and any attachments are intended solely for the addressee.",
+        "NOTE: This email is intended only for the named recipient.",
+        "NOTICE: This e-mail is intended solely for the addressee.",
+        "Confidentiality: This email is intended only for the named recipient.",
+        "This email and any files sent with it\nare intended solely for the addressee.",
+        "The contents of this e-mail are intended\nonly for the named recipient.",
+    ],
+    ids=[
+        "is_only",
+        "is_solely",
+        "are_only",
+        "contents_solely",
+        "note_prefix",
+        "notice_prefix",
+        "confidentiality_prefix",
+        "wrapped_solely",
+        "wrapped_only",
+    ],
+)
+def test_strip_disclaimers_removes_intended_for_notice_mục_4_3(opening: str) -> None:
+    body = (
+        f"Pallet count is 3.\n\n{opening} If you received it in error, delete it.\n"
+        "Any copying or forwarding is not permitted.\n"
+        "It may contain confidential information. LAST-LINE of the same notice.\n\n"
+        "Cargo ships Friday."
+    )
+    assert strip_disclaimers(body) == "Pallet count is 3.\n\n\nCargo ships Friday."
+
+
+@pytest.mark.parametrize("end", [".", "!", "?"])
+@pytest.mark.parametrize("qualifier", ["only", "solely"])
+@pytest.mark.parametrize("separator", [" ", "\n"], ids=["one_line", "two_lines"])
+def test_strip_disclaimers_keeps_intended_for_in_other_sentence_mục_4_3(
+    end: str, qualifier: str, separator: str
+) -> None:
+    body = (
+        f"This email has the dock schedule{end}{separator}"
+        f"The gate pass is intended {qualifier} for the driver.\nCargo ships Friday."
+    )
+    assert strip_disclaimers(body) == body
+
+
+def test_strip_disclaimers_keeps_intended_for_over_120_chars_apart_mục_4_3() -> None:
+    body = (
+        f"This email is sent {LONG_GAP}and the pass is intended only for him.\nCargo ships Friday."
+    )
+    assert strip_disclaimers(body) == body
