@@ -40,6 +40,7 @@ from falcon.backend.shipments.parties_edit import (
     plan_auto_add,
     remove_party_entry,
 )
+from falcon.backend.shipments.pickup import PickupRepository
 from falcon.backend.storage.attachments import attachment_path
 from falcon.frontend.channel_view import CONFLICT, UNKNOWN, ChannelView, build_channel_view
 from falcon.frontend.formatting import (
@@ -56,6 +57,7 @@ from falcon.frontend.formatting import (
     group_emails_by_day,
     stale_after,
 )
+from falcon.frontend.pickup_view import PickupView, build_pickup_view
 from falcon.frontend.unassigned_kinds import KIND_LABELS, unassigned_kind
 from falcon.frontend.weekly import group_by_week, week_bounds, week_label, week_start
 
@@ -206,6 +208,28 @@ def _cleaned(
         return {}
 
 
+def _number_emails(emails: list[EmailView]) -> dict[int, int]:
+    """Số thứ tự #n theo thời gian, như `parties eval`/`llm-eval` in ra."""
+    ordered = sorted(emails, key=lambda e: (e.sent_at or _EPOCH, e.id))
+    return {e.id: n for n, e in enumerate(ordered, start=1)}
+
+
+def _pickup_view(conn: Connection[DictRow], detail: ShipmentDetail) -> PickupView:
+    repo = PickupRepository(conn)
+    return build_pickup_view(
+        repo.get(detail.code), repo.get_request(detail.code), _number_emails(detail.emails)
+    )
+
+
+def _page_pickup_view(conn: Connection[DictRow], detail: ShipmentDetail) -> PickupView | None:
+    """Lỗi đọc thông tin pickup không được làm hỏng trang xem mail."""
+    try:
+        return _pickup_view(conn, detail)
+    except Exception as exc:  # noqa: BLE001 - chỉ là khung xem thêm
+        logger.warning("Không đọc được thông tin pickup: %s", type(exc).__name__)
+        return None
+
+
 def create_app(
     pool: ConnectionPool[Connection[DictRow]],
     data_dir: Path,
@@ -314,13 +338,13 @@ def create_app(
             holdout = gold.is_holdout(code)
             channels = channel_view(conn, detail, holdout)
             labels = {email_id: party.value for email_id, party in gold.get_labels(code).items()}
-            ordered = sorted(detail.emails, key=lambda e: (e.sent_at or _EPOCH, e.id))
             accept = _accept_groups(channels.channel_by_email, labels)
             context = {
                 "shipment": detail,
                 "cleaned": _cleaned(cleaned_texts, conn, detail.emails),
                 # Số thứ tự #n như `parties eval`/`llm-eval` in ra, để tìm email theo báo cáo.
-                "numbers": {e.id: n for n, e in enumerate(ordered, start=1)},
+                "numbers": _number_emails(detail.emails),
+                "pickup": _page_pickup_view(conn, detail),
                 "today": date.today(),
                 "channels": channels,
                 "gold": labels,
@@ -330,6 +354,24 @@ def create_app(
                 "accept_ai_count": len(accept.keys() & channels.ai_applied_ids),
             }
             return render(request, repo, "shipment_detail.html", context)
+
+    def pickup_fragment(
+        request: Request, conn: Connection[DictRow], detail: ShipmentDetail
+    ) -> HTMLResponse:
+        context = {"shipment": detail, "pickup": _pickup_view(conn, detail)}
+        return templates.TemplateResponse(request, "_pickup.html", context)
+
+    @app.get("/shipments/{code}/pickup", response_class=HTMLResponse)
+    def show_pickup(request: Request, code: str) -> HTMLResponse:
+        with pool.connection() as conn:
+            return pickup_fragment(request, conn, load_shipment(conn, code))
+
+    @app.post("/shipments/{code}/pickup", response_class=HTMLResponse)
+    def request_pickup(request: Request, code: str) -> HTMLResponse:
+        with pool.connection() as conn:
+            detail = load_shipment(conn, code)
+            PickupRepository(conn).request(detail.code)
+            return pickup_fragment(request, conn, detail)
 
     @app.post("/emails/{email_id}/gold", status_code=204)
     async def set_gold_label(request: Request, email_id: AttachmentId) -> Response:
