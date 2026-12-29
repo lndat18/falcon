@@ -313,7 +313,7 @@ def test_fragment_shows_result(client: TestClient) -> None:
         "TX",
         "75999",
         *OPTIONAL.values(),
-        "Thiếu",
+        "Cần bạn bổ sung",
         "MISSING-MARK",
         "Mâu thuẫn",
         "CONFLICT-MARK",
@@ -322,6 +322,7 @@ def test_fragment_shows_result(client: TestClient) -> None:
         "MODEL-MARK",
     ]
     assert [value for value in expected if value not in dom.text] == []
+    assert "Thiếu" not in dom.text  # mục 6.4: tiêu đề cũ được thay
 
 
 def test_fragment_shows_extraction_time(client: TestClient) -> None:
@@ -489,3 +490,14 @@ def test_page_renders_saved_result(client: TestClient) -> None:
     assert body["attrs"]["data-status"] == "running"
     for value in ("Testville", "524 lb", "MODEL-MARK", "#3"):
         assert value in body["text"]
+
+
+def test_signature_value_asks_for_confirmation(client: TestClient) -> None:
+    """Mục 6.4: giá trị có `from_signature` thêm "từ chữ ký, cần bạn xác nhận"."""
+    note = "từ chữ ký, cần bạn xác nhận"
+    _store(_info())
+    assert "từ chữ ký" not in _Dom(_fragment(client)).text
+    _store(_info(street=_v("9 Office Way", from_signature=True)))
+    html = _fragment(client)
+    assert _Dom(html).text.count(note) == 1
+    assert re.search(r'<a[^>]*href="#email-20"[^>]*>\s*#3\s*</a>', html)
