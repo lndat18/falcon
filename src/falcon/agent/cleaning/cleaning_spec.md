@@ -81,9 +81,6 @@ e-mail ... are intended solely for ..."), hai vế trong cùng một câu như t
   giữ nguyên, để "Thanks." giữa thư không làm mất nội dung.
 - Dòng phía sau có số đo, cân nặng, số tiền hoặc giờ hẹn, hoặc bắt đầu bằng `P.S`,
   kết thúc bằng `?`, hoặc có chữ `please`/`pls`/`kindly`, được giữ trong thân.
-- Cũng giữ trong thân: dòng có chữ `driver` (và dòng ngay sau nếu dòng đó chỉ là số điện thoại), và dòng có số tham
-  chiếu lô hàng: `AWB`/`MAWB`/`HAWB`/`BOL`/`PRO`/`PO`/`tracking`, có thể kèm `#`, `no.`, `number`, `:`, rồi tới mã có
-  ít nhất 4 chữ số (`PO Box 1234` không tính).
 - Không có câu chào kết thì dùng cách tìm dòng cuối lặp lại như hiện nay, với cùng điều kiện: khối phải có dấu hiệu
   chữ ký, dòng nội dung (số đo, tiền, giờ, `?`, please...) ở lại thân.
 - **Không bao giờ cắt hết nội dung:** nếu cắt xong thân rỗng nhưng phía trước câu chào không có gì vì lý do cả thư

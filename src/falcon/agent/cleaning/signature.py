@@ -30,14 +30,6 @@ _CONTENT = re.compile(
     r"|^\s*P\.?\s?S\b|\?\s*$|\b(?:please|pls|kindly)\b",
     re.IGNORECASE,
 )
-# Thông tin lô hàng viết sau câu chào: tài xế và số tham chiếu (mã có ít nhất 4 chữ số).
-_DRIVER = re.compile(r"\bdriver\b", re.IGNORECASE)
-_PHONE_ONLY = re.compile(r"\s*\+?\(?\d[\d\s\-().]{5,}\d\s*")
-_REFERENCE = re.compile(
-    r"\b(?:AWB|MAWB|HAWB|BOL|PRO|PO|tracking)\b\s*(?:#|no\.?|number)?\s*[:#]?\s*"
-    r"(?=(?:[A-Z-]*\d){4})",
-    re.IGNORECASE,
-)
 _MAX_BLOCK_LINES = 40
 _PHONE_LABEL = re.compile(r"fax|tel|phone|mobile|cell|direct|office|\b[mtp]\s*:", re.IGNORECASE)
 
@@ -61,8 +53,7 @@ def is_internal(address: str, internal_addresses: frozenset[str] = frozenset()) 
 def split_signature(body: str) -> tuple[str, str]:
     """Tách `(thân, khối chữ ký)` tại câu chào cuối cùng có dấu hiệu chữ ký phía sau.
 
-    Dòng phía sau có số đo, tiền, giờ hẹn, câu hỏi, lời đề nghị, tài xế hay số tham chiếu lô hàng
-    vẫn nằm trong thân.
+    Dòng phía sau có số đo, tiền, giờ hẹn, câu hỏi hay lời đề nghị vẫn nằm trong thân.
 
     Args:
         body: Phần viết mới của một email.
@@ -112,20 +103,8 @@ def check_repeated_block(body: str, block: str) -> tuple[str, str]:
 
 def _separate_content(lines: list[str]) -> tuple[list[str], list[str]]:
     """`(dòng nội dung phải ở lại thân, dòng còn lại)`."""
-    content: list[str] = []
-    rest: list[str] = []
-    after_driver = False
-    for line in lines:
-        driver = bool(_DRIVER.search(line))
-        keep = (
-            driver
-            or bool(_CONTENT.search(line))
-            or bool(_REFERENCE.search(line))
-            or (after_driver and bool(_PHONE_ONLY.fullmatch(line)))
-        )
-        (content if keep else rest).append(line)
-        after_driver = driver
-    return content, rest
+    content = [line for line in lines if _CONTENT.search(line)]
+    return content, [line for line in lines if not _CONTENT.search(line)]
 
 
 def _too_long(block: list[str]) -> bool:
