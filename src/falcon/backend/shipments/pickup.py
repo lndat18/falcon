@@ -44,6 +44,7 @@ class Sourced(BaseModel):
     filename: str | None = None
     quote: str = ""
     verified: bool = False
+    from_signature: bool = False
 
 
 class PackageLine(BaseModel):

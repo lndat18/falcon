@@ -54,6 +54,7 @@ class FieldView(BaseModel):
     number: int | None = None
     filename: str | None = None
     verified: bool = True
+    from_signature: bool = False
 
 
 class PickupView(BaseModel):
@@ -118,6 +119,7 @@ def _field(
         number=number,
         filename=item.filename,
         verified=item.verified,
+        from_signature=item.from_signature,
     )
 
 

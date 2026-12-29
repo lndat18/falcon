@@ -34,7 +34,7 @@ from falcon.backend.shipments.pickup import (
 )
 
 DEFAULT_MODEL = "opus"
-PROMPT_VERSION = "pickup-v1"
+PROMPT_VERSION = "pickup-v2"
 GUIDE_PATH = Path(__file__).parent / "pickup_documents.md"
 MAX_DOCUMENTS = 5
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
@@ -82,6 +82,21 @@ Bạn đọc chứng từ PDF của shipper (packing list, invoice, BOL...) đ�
 """
 
 
+_SIGNATURE_SYSTEM = f"""\
+Bạn đọc các khối chữ ký email của shipper để tìm địa chỉ và người liên hệ, khi thân thư và chứng
+từ chưa cho biết. Mỗi khối có số thứ tự n.
+
+{_FIELD_GUIDE}
+- Mỗi giá trị: value, email (số n của khối chứa nó), quote (đoạn NGUYÊN VĂN ngắn trong khối đó).
+- Chỉ trả company, street, city, state, zip_code, contact_name, phone, email.
+- Các khối ghi địa chỉ khác nhau thì bỏ trống địa chỉ và ghi các giá trị vào conflicts.
+"""
+
+_SIGNATURE_ADDRESS = ("street", "city", "state", "zip_code")
+_SIGNATURE_CONTACT = ("contact_name", "phone", "email")
+_SIGNATURE_TRIGGERS = (*_SIGNATURE_ADDRESS, "contact_name", "phone")
+
+
 class Document(BaseModel):
     """Một PDF đưa cho model."""
 
@@ -96,6 +111,8 @@ class PickupInput(BaseModel):
     prompt: str
     email_texts: dict[int, str]
     email_ids: dict[int, int]
+    signature_prompt: str = ""
+    signature_texts: dict[int, str] = Field(default_factory=dict)
     documents: list[Document] = Field(default_factory=list)
     skipped_files: list[str] = Field(default_factory=list)
 
@@ -321,6 +338,35 @@ def merge_documents(body: PickupInfo, documents: PickupInfo) -> PickupInfo:
     return merged.model_copy(update={"conflicts": _with_weight_check(merged, conflicts)})
 
 
+def merge_signature(known: PickupInfo, signature: PickupInfo) -> PickupInfo:
+    """Lấy chữ ký điền địa chỉ, liên hệ còn trống; địa chỉ khác nhau thì không lấy phần nào.
+
+    Địa chỉ trong chữ ký có thể là văn phòng chứ không phải nơi lấy hàng, nên mỗi giá trị lấy
+    từ đây được đánh dấu `from_signature`.
+    """
+    conflicts = known.conflicts + signature.conflicts
+    names = list(_SIGNATURE_CONTACT)
+    different = [
+        name
+        for name in _SIGNATURE_ADDRESS
+        if (mine := getattr(known, name)) is not None
+        and (other := getattr(signature, name)) is not None
+        and not _same(mine.value, other.value)
+    ]
+    if different:
+        values = ", ".join(f"{name} '{getattr(signature, name).value}'" for name in different)
+        conflicts.append(f"address: chữ ký ghi {values}")
+    else:
+        names += ["company", *_SIGNATURE_ADDRESS]
+    update: dict[str, object] = {
+        name: item.model_copy(update={"from_signature": True})
+        for name in names
+        if getattr(known, name) is None and (item := getattr(signature, name)) is not None
+    }
+    update["conflicts"] = conflicts
+    return known.model_copy(update=update)
+
+
 def _to_info(raw: RawPickup, email_ids: Mapping[int, int], file: str | None) -> PickupInfo:
     """Đổi khuôn model sang khuôn lưu; `file` khác `None` nghĩa là lượt đọc chứng từ."""
 
@@ -436,6 +482,8 @@ async def extract_pickup(
     missing = missing_required(info)
     if missing and data.documents:
         info = await _fill_from_documents(info, data, missing, model, call)
+    if data.signature_prompt and any(getattr(info, n) is None for n in _SIGNATURE_TRIGGERS):
+        info = await _fill_from_signatures(info, data, model, call)
     return info.model_copy(
         update={
             "missing": missing_required(info),
@@ -456,6 +504,19 @@ async def _fill_from_documents(
         return merge_documents(info, check_values(found, {}))
     except Exception as exc:  # noqa: BLE001 - mất lượt đọc file thì vẫn giữ kết quả từ email
         note = f"documents: không đọc được chứng từ ({type(exc).__name__})"
+        return info.model_copy(update={"conflicts": [*info.conflicts, note]})
+
+
+async def _fill_from_signatures(
+    info: PickupInfo, data: PickupInput, model: str, call: CallFn
+) -> PickupInfo:
+    texts = {data.email_ids[n]: text for n, text in data.signature_texts.items()}
+    try:
+        reply = await call(_SIGNATURE_SYSTEM, data.signature_prompt, [], model)
+        found = _to_info(RawPickup.model_validate(reply), data.email_ids, None)
+        return merge_signature(info, check_values(found, texts))
+    except Exception as exc:  # noqa: BLE001 - mất lượt đọc chữ ký thì vẫn giữ kết quả trước
+        note = f"signature: không đọc được chữ ký ({type(exc).__name__})"
         return info.model_copy(update={"conflicts": [*info.conflicts, note]})
 
 
@@ -480,15 +541,20 @@ def build_pickup_input(
     texts: dict[int, str] = {}
     for n in numbers:
         email_id = numbered[n].id
-        block = render_email(by_id[email_id])
+        block = render_email(by_id[email_id].model_copy(update={"signature": ""}))
         texts[n] = block.replace(f'<email id="{email_id}"', f'<email n="{n}"', 1)
     inbound_ids = {numbered[n].id for n in inbound}
+    signatures_by_number = {n: text for n in inbound if (text := by_id[numbered[n].id].signature)}
     chosen, skipped = select_documents([c for c in candidates if c.email_id in inbound_ids])
     return PickupInput(
         code=shipment.code,
         prompt="\n".join(texts[n] for n in numbers),
         email_texts=texts,
         email_ids={n: numbered[n].id for n in numbers},
+        signature_prompt="\n".join(
+            f'<signature n="{n}">{text}</signature>' for n, text in signatures_by_number.items()
+        ),
+        signature_texts=signatures_by_number,
         documents=[Document(filename=c.filename, data=load_bytes(c.sha256)) for c in chosen],
         skipped_files=skipped,
     )
@@ -506,7 +572,8 @@ def format_pickup(info: PickupInfo, email_ids: Mapping[int, int]) -> str:
             return f"{value}  [{item.filename}] (từ chứng từ, kiểm tra lại)"
         number = numbers.get(item.email_id) if item.email_id is not None else None
         source = f"#{number}" if number is not None else "không rõ nguồn"
-        return f"{value}  [{source}]" + ("" if item.verified else " (chưa đối chiếu)")
+        note = " (từ chữ ký, cần xác nhận)" if item.from_signature else ""
+        return f"{value}  [{source}]{note}" + ("" if item.verified else " (chưa đối chiếu)")
 
     lines: list[str] = []
     for index, line in enumerate(info.packages, start=1):

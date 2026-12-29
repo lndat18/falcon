@@ -5,7 +5,7 @@
   {%- if f.value is none %}—
   {%- else %}{{ f.value }}
     {% if f.filename is not none %}<span class="muted">{{ f.filename }} (từ chứng từ)</span>
-    {%- elif f.number is not none %}<a href="#email-{{ f.email_id }}">#{{ f.number }}</a>{% if not f.verified %} <span class="muted">chưa đối chiếu</span>{% endif %}
+    {%- elif f.number is not none %}<a href="#email-{{ f.email_id }}">#{{ f.number }}</a>{% if not f.verified %} <span class="muted">chưa đối chiếu</span>{% endif %}{% if f.from_signature %} <span class="muted">từ chữ ký, cần bạn xác nhận</span>{% endif %}
     {%- else %}<span class="muted">không rõ nguồn</span>{% endif %}
   {%- endif %}</dd>
 {% endmacro %}
@@ -27,7 +27,7 @@
     {%- elif not pickup.has_result %}Chưa trích xuất.
     {%- endif %}</p>
   {% if pickup.has_result %}
-  {{ items("Thiếu", pickup.missing) }}
+  {{ items("Cần bạn bổ sung", pickup.missing) }}
   {{ items("Mâu thuẫn", pickup.conflicts) }}
   {% for package in pickup.packages %}
   <h3>Nhóm kiện {{ loop.index }}</h3>
