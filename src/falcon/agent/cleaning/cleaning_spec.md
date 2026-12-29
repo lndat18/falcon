@@ -63,6 +63,10 @@ Cũng bỏ hai đoạn chân thư của Baylink: khuyến cáo "Warning : The in
 `：`, có hoặc không có khoảng trắng trước) và dòng "*** Notes: all air shipments will be subject to search and
 inspect. ***". Chữ "warning" hay "notes" trong câu khác được giữ.
 
+Mẫu gồm hai vế ("This e-mail ... confidential", "Member of ... Network") chỉ khớp khi hai vế nằm trong **cùng một
+câu**: giữa chúng không có dấu `.`, `!`, `?`, và cách nhau không quá 120 ký tự. Câu bị xuống dòng vẫn khớp. Nhắc
+chữ "confidential" hay "network" ở câu khác không được làm mất đoạn.
+
 **4.4. Tách khối chữ ký.**
 
 - Điểm cắt là dòng **cuối cùng** (có dấu hiệu chữ ký phía sau) **chỉ gồm** câu chào kết (`Regards`, `Best Regards`, `Kind Regards`, `Warm Regards`,
