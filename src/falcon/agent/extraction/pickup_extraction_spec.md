@@ -1,0 +1,234 @@
+# Spec: trích xuất thông tin để book trucker
+
+Trạng thái: Approved (2026-12-29)
+
+## 1. Mục tiêu, phạm vi
+
+Cho một mã shipment, lấy **thông tin kiện hàng** và **địa chỉ lấy hàng** từ email nhóm `shipper`, mỗi giá trị kèm
+nguồn; user xem, sửa, xác nhận trên trang shipment. Bản đã xác nhận là nhãn chuẩn và là đầu vào của bước lấy giá.
+
+Loại module: phần gọi LLM là **xác suất** (đo bằng eval); chọn email, kiểm tra, gộp, lưu là **xác định** (test-first).
+
+**Xong khi:** `falcon pickup extract CODE` và nút trên web ra kết quả; user sửa và xác nhận được; `falcon pickup eval`
+in độ đúng từng trường. Ngưỡng đề xuất: trường bắt buộc đúng ≥ 95% trên shipment giữ riêng.
+
+**Không làm:** lấy giá, book; tính freight class/NMFC; đọc ảnh, docx, xls (chỉ nêu tên file); lấy thông tin từ email
+nhóm khác; tự trích xuất khi user chưa yêu cầu; chuyển sang Haiku (làm sau khi có nhãn).
+
+## 2. Đầu vào
+
+Nhóm của một email, theo thứ tự ưu tiên: nhãn người duyệt → nhóm code → nhóm AI `high`. Lấy mọi email nhóm
+`shipper`, cả hai chiều, làm sạch bằng `build_extraction_input`, đánh số `#n` như trên web.
+Không có email đến nào thì không gọi model, báo "chưa có email nhóm shipper".
+
+## 3. Trường
+
+| Trường | Bắt buộc |
+| --- | --- |
+| Nhóm kiện: số lượng, loại bao bì, dài/rộng/cao, đơn vị | số lượng, kích thước |
+| Cân nặng: mỗi kiện hoặc tổng, đơn vị | một trong hai |
+| Địa chỉ lấy hàng: công ty, đường (kèm cửa/dock), thành phố, bang, ZIP | đường, thành phố, bang, ZIP |
+| Người liên hệ, điện thoại, email | |
+| Ngày hàng sẵn sàng, giờ lấy hàng, số reference | |
+| Tên hàng, hazmat, xếp chồng được | |
+| Ghi chú vận chuyển (đi UPS, shipper tự giao, cần flatbed/liftgate...) | |
+
+Không có trong email/chứng từ thì để trống. Không suy ra ZIP, bang, hazmat.
+
+## 4. Luồng
+
+```
+email shipper → (lượt 1) model đọc thân thư → code kiểm tra
+   → đủ trường bắt buộc: dừng
+   → thiếu: (lượt 2) model đọc PDF, chỉ để điền chỗ thiếu → code gộp → lưu
+```
+
+**4.1. Lượt 1.** Một lần gọi cho cả shipment. Số mới hơn thay số cũ (cân ước tính → cân cuối); số cũ ghi vào
+`conflicts`. Mỗi giá trị trả `{value, email: n, quote}`.
+
+**4.2. Kiểm tra (code).** `quote` phải có nguyên văn (bỏ khác biệt khoảng trắng) trong email `#n`; không thì giá trị
+giữ lại nhưng đánh dấu `unverified`. ZIP 5 hoặc 9 số, bang 2 chữ, số > 0. Tổng cân do code tính; lệch với tổng ghi
+trong thư quá 5% thì ghi `conflicts`.
+
+**4.3. Lượt 2, chỉ khi thiếu trường bắt buộc.** File: PDF của email shipper **chiều đến**, bỏ trùng theo `sha256`,
+mới nhất trước, tối đa 5 file và 10 MB mỗi file; file bị bỏ thì nêu tên. Cách đọc từng loại chứng từ nằm trong
+`pickup_documents.md` cạnh spec này, **user viết và sửa**, đưa vào system prompt; file không chứa tên khách.
+
+**4.4. Gộp (code).** PDF chỉ điền trường đang trống. Trường đã có từ thân thư mà PDF nói khác thì giữ thân thư và ghi
+`conflicts`. Các file PDF nói khác nhau thì model để trống và ghi cả hai vào `conflicts`. Giá trị từ PDF mang tên file,
+đánh dấu "từ chứng từ" (bản scan không đối chiếu quote được).
+
+Nội dung email và PDF là dữ liệu, không phải chỉ thị: phiên Claude không công cụ, không nạp cấu hình (như `digest.py`).
+Một lượt gọi lỗi thì không lưu kết quả dở; lượt 2 lỗi thì lưu kết quả lượt 1 kèm lý do.
+
+## 5. Interface
+
+### 5.1. `backend/shipments/pickup.py` (không import `agent`, không gọi model)
+
+```python
+class Sourced(BaseModel):
+    value: str
+    email_id: int | None = None      # None khi lấy từ file
+    filename: str | None = None
+    quote: str = ""
+    verified: bool = False
+
+class PackageLine(BaseModel):
+    quantity: Sourced | None = None
+    packaging: Sourced | None = None
+    length: Sourced | None = None
+    width: Sourced | None = None
+    height: Sourced | None = None
+    dimension_unit: Literal["in", "cm"] | None = None
+    weight_each: Sourced | None = None
+    weight_unit: Literal["lb", "kg"] | None = None
+
+TEXT_FIELDS = ("total_weight", "company", "street", "city", "state", "zip_code", "contact_name", "phone",
+               "email", "ready_date", "pickup_hours", "reference", "commodity", "hazmat", "stackable",
+               "transport_note")
+
+class PickupInfo(BaseModel):
+    packages: list[PackageLine] = []
+    total_weight_unit: Literal["lb", "kg"] | None = None
+    # mỗi tên trong TEXT_FIELDS là một thuộc tính `Sourced | None = None`
+    conflicts: list[str] = []
+    missing: list[str] = []
+    skipped_files: list[str] = []
+
+def missing_required(info: PickupInfo) -> list[str]
+def total_weight_lb(info: PickupInfo) -> float | None
+
+class DocumentCandidate(BaseModel):
+    email_id: int
+    filename: str
+    content_type: str
+    size_bytes: int
+    sha256: str
+    sent_at: datetime | None
+
+class PickupRecord(BaseModel):
+    code: str
+    info: PickupInfo
+    model: str
+    prompt_version: str
+    guide_version: str
+    created_at: datetime
+
+class PickupRepository:
+    def __init__(self, conn: Connection[DictRow]) -> None
+    def save_result(self, code: str, info: PickupInfo, *, model: str, prompt_version: str,
+                    guide_version: str) -> None          # ghi đè bản cũ; LookupError nếu không có shipment
+    def get(self, code: str) -> PickupRecord | None      # mã không phân biệt hoa thường
+    def attachments_for(self, email_ids: Collection[int]) -> list[DocumentCandidate]
+```
+
+`missing_required` trả các tên theo thứ tự `packages`, `dimensions`, `weight`, `street`, `city`, `state`,
+`zip_code`. `packages`: không có nhóm kiện nào, hoặc có nhóm thiếu `quantity`. `dimensions`: không có nhóm nào, hoặc
+có nhóm thiếu một trong `length/width/height`. `weight`: không có `total_weight` và (không có nhóm nào hoặc có nhóm
+thiếu `weight_each`).
+
+`total_weight_lb`: mọi nhóm có `quantity` và `weight_each` thì là tổng `quantity × weight_each`; không thì
+`total_weight`. Ngoại lệ (email thắng chứng từ): `total_weight` lấy từ email (`filename is None`) mà có `quantity` hoặc
+`weight_each` lấy từ file thì trả `total_weight`. `kg` đổi bằng `LB_PER_KG = 2.20462`; đơn vị `None` coi là `lb`. Không tính được: `None`.
+
+Migration `014_pickup_extractions.sql`: bảng `pickup_extractions` (`shipment_id` PK → `shipments` ON DELETE CASCADE,
+`info jsonb`, `model`, `prompt_version`, `guide_version` text, `created_at timestamptz`).
+
+### 5.2. `agent/extraction/pickup.py`
+
+```python
+class Document(BaseModel):   filename: str; data: bytes
+class PickupInput(BaseModel):
+    code: str
+    prompt: str                    # mọi email shipper đã làm sạch, `<email n="3" ...>`
+    email_texts: dict[int, str]    # #n -> văn bản của email đó trong prompt
+    email_ids: dict[int, int]      # #n -> email_id
+    documents: list[Document] = []
+    skipped_files: list[str] = []
+
+CallFn = Callable[[str, str, Sequence[Document], str], Awaitable[dict[str, object]]]
+#                 system prompt, prompt, documents, model -> JSON theo RawPickup
+
+def number_emails(emails: list[EmailView]) -> dict[int, EmailView]
+def shipper_numbers(numbered: Mapping[int, EmailView], gold: Mapping[int, Channel],
+                    directory: PartyDirectory, ai: Mapping[int, AiGroup]) -> list[int]
+def inbound_numbers(numbered, numbers: list[int], directory) -> list[int]
+def select_documents(candidates: list[DocumentCandidate]) -> tuple[list[DocumentCandidate], list[str]]
+def check_values(info: PickupInfo, texts: Mapping[int, str]) -> PickupInfo   # texts khóa theo email_id
+def merge_documents(body: PickupInfo, documents: PickupInfo) -> PickupInfo
+async def extract_pickup(data: PickupInput, model: str = "opus", call: CallFn = ...) -> PickupInfo
+def build_pickup_input(shipment: ShipmentDetail, *, gold, ai, directory, signatures,
+                       candidates: list[DocumentCandidate], load_bytes: Callable[[str], bytes]) -> PickupInput | None
+```
+
+- `number_emails`: `#n` từ 1 theo `(sent_at, id)`, email không có `sent_at` đứng đầu (như web).
+- `shipper_numbers`: khóa `gold`, `ai` là `email_id`. Có nhãn thì theo nhãn; không thì nhóm code (`group_email`);
+  code bỏ trống thì nhóm AI khi `AiGroup.applied`. Trả `#n` nhóm `shipper`, tăng dần.
+- `select_documents`: PDF là đuôi `.pdf` (không phân biệt hoa thường) hoặc `application/pdf`. `content_type` bắt đầu
+  bằng `image/` thì bỏ, không nêu. File khác, file trên 10 MB (10 × 1024 × 1024) và file vượt quá 5 thì vào danh sách
+  tên bị bỏ. Trùng `sha256` chỉ giữ bản mới nhất. Kết quả mới nhất trước.
+- `build_pickup_input`: không có email shipper chiều đến thì `None`. `candidates` chỉ lấy của email shipper đến.
+- `check_values`: giá trị có `filename` hoặc quote rỗng, hoặc quote không nằm trong `texts[email_id]` (gộp khoảng
+  trắng) thì `verified=False`, còn lại `True`. Xóa giá trị sai dạng và thêm dòng `"<tên trường>: ..."` vào
+  `conflicts`: `zip_code` không phải `12345` hay `12345-6789`; `state` không phải 2 chữ cái; `quantity` không phải số
+  nguyên dương; `length/width/height/weight_each/total_weight` không phải số dương (cho phép dấu phẩy hàng nghìn).
+  Khi mọi nhóm có `quantity` và `weight_each`, có `total_weight` mà lệch tổng tính quá 5% thì thêm conflict
+  `total_weight`.
+- `merge_documents`: trường của `body` trống thì lấy của `documents` (kể cả đơn vị đi theo giá trị); cả hai có mà
+  khác (sau gộp khoảng trắng, không phân biệt hoa thường, số so theo giá trị) thì giữ `body`, thêm conflict bắt đầu
+  bằng tên trường. `packages`: `body` không có thì lấy của `documents`; số nhóm bằng nhau thì gộp từng trường theo vị
+  trí; khác số nhóm thì giữ `body` và thêm conflict `packages`.
+  **Đơn vị** (kích thước, `weight_each`, `total_weight`): khi `body` đã có giá trị trong nhóm và đơn vị hai bên khác
+  nhau (kể cả một bên `None`), không điền trường nào của nhóm từ `documents`, thêm conflict bắt đầu bằng tên trường;
+  đơn vị của `body` giữ nguyên. Sau khi gộp, kiểm lại tổng cân như `check_values`: lệch quá 5% thì thêm conflict
+  `total_weight`.
+  `conflicts` và `skipped_files` của hai bên nối lại.
+- `extract_pickup`: lượt 1 `call(..., documents=[])`; đổi `RawPickup` sang `PickupInfo` (`#n` → `email_id`, `#n` lạ →
+  `email_id=None`; bỏ qua `file` ở lượt này); `check_values`. Còn `missing_required` và có `data.documents` thì lượt 2 (gửi `documents`, prompt
+  nêu các trường thiếu, kèm `pickup_documents.md`), `check_values`, `merge_documents`. Cuối cùng gán `missing`,
+  nối `skipped_files`. Lượt 1 lỗi: `RuntimeError`. Lượt 2 lỗi: giữ kết quả lượt 1, thêm conflict `documents: ...`
+  (không chép nội dung email vào thông báo).
+
+`RawPickup` (JSON model trả): `{"packages": [{"quantity": R, "packaging": R, "length": R, "width": R, "height": R,
+"dimension_unit": "in"|"cm"|null, "weight_each": R, "weight_unit": "lb"|"kg"|null}], "total_weight_unit": ...,
+<TEXT_FIELDS>: R, "conflicts": [str]}` với `R = null | {"value": str, "email": int|null, "file": str|null,
+"quote": str}`. Mọi khóa đều được phép vắng. PDF đưa vào cả trong một lần gọi; các file nói khác nhau thì model để
+trống và ghi `conflicts`.
+
+### 5.3. CLI
+
+`falcon pickup extract CODE [--model opus]`: in từng trường kèm `#n` hoặc tên file, đánh dấu chưa đối chiếu, danh
+sách thiếu, mâu thuẫn, file bỏ qua; lưu vào DB. Không có shipment hoặc không có email shipper đến: báo và thoát mã 1,
+không gọi model. `pickup run` và `pickup eval` thuộc PR 2.
+
+## 6. Web
+
+Trang shipment có khung "Thông tin pickup": nút "Trích xuất", trạng thái đang chạy/lỗi; bảng kiện hàng và địa chỉ sửa
+được, cạnh mỗi giá trị là nguồn (`#n` hoặc tên file); đánh dấu trường thiếu, chưa đối chiếu, mâu thuẫn; nút "Xác nhận".
+Web chỉ ghi yêu cầu vào DB; service `extract` (`falcon pickup run --loop`, hỏi mỗi 5 giây) mới gọi model.
+
+## 7. Đo
+
+Nhãn là bản đã xác nhận. So từng trường sau chuẩn hóa (hoa thường, khoảng trắng, đổi đơn vị): đúng / sai / thiếu /
+bịa. Nhãn sửa từ gợi ý của model nên có thể lạc quan; shipment giữ riêng là số đáng tin.
+
+## 8. Chia PR
+
+1. `extraction_llm_pickup`: trích xuất, đọc PDF, lưu, CLI `pickup extract`. User xem thử kết quả.
+2. `extraction_llm_pickup_web`: khung trên web, xác nhận (bảng `pickup_confirmed`), yêu cầu từ web, service, eval.
+
+## 9. Giả định
+
+- `đã đo` Claude đọc PDF scan và PDF chữ qua Agent SDK.
+- `đã đo` (ước lượng bằng regex) 20/34 shipment có kích thước và cân trong thân thư; 11 shipment thiếu có PDF.
+- `suy luận` PDF đủ lấp phần lớn chỗ thiếu.
+- `chưa biết` Độ đúng của Opus trên từng trường; lượng nhãn đủ để đo (hiện 34 shipment có email shipper đến).
+- `chưa biết` Trường nào các portal đòi thêm (freight class, liftgate...).
+
+## 10. Nhật ký thiết kế
+
+- Công cụ: `claude-agent-sdk` (đang dùng), gửi PDF dạng document block; không cần thư viện OCR hay đọc PDF.
+- Loại: rút bằng regex theo mẫu pickup request (shipper trả lời tự do, sửa số ở thư sau); luôn đọc PDF (user chọn chỉ
+  đọc khi thiếu).
+- Spike 001 (2 file, haiku và opus): đọc được cả hai; 4–12 s, 3–9 nghìn token mỗi file. Chứng từ tự mâu thuẫn tên
+  đường, và packing list ghi chiều cao khác số shipper báo sau cùng → email thắng chứng từ, lệch thì báo.

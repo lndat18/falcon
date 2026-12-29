@@ -58,6 +58,19 @@ from falcon.agent.cleaning.signature_llm import (
     resolve_signatures,
 )
 from falcon.agent.extraction.digest_store import digest_path, relabel_digests
+from falcon.agent.extraction.pickup import (
+    DEFAULT_MODEL as PICKUP_MODEL,
+)
+from falcon.agent.extraction.pickup import (
+    PROMPT_VERSION as PICKUP_PROMPT_VERSION,
+)
+from falcon.agent.extraction.pickup import (
+    PickupInput,
+    build_pickup_input,
+    extract_pickup,
+    format_pickup,
+    guide_version,
+)
 from falcon.agent.extraction.thread_builder import build_extraction_input
 from falcon.backend import (
     DatabaseConfig,
@@ -89,8 +102,10 @@ from falcon.backend.shipments.parties_edit import (
     add_party_entry,
     entry_for,
 )
+from falcon.backend.shipments.pickup import PickupInfo, PickupRepository
 from falcon.backend.shipments.signatures import SignatureRepository
 from falcon.backend.shipments.threads import format_thread_report, group_threads
+from falcon.backend.storage.attachments import attachment_path
 from falcon.backend.storage.migrate import apply_migrations, pending_migrations
 from falcon.frontend.app import create_app
 
@@ -117,6 +132,8 @@ rubric_app = typer.Typer(
     help="Rubric phân loại: Opus đúc kết từ nhãn dev, Haiku áp dụng.", no_args_is_help=True
 )
 app.add_typer(rubric_app, name="rubric")
+pickup_app = typer.Typer(help="Thông tin để book trucker.", no_args_is_help=True)
+app.add_typer(pickup_app, name="pickup")
 _EPOCH = datetime.min.replace(tzinfo=UTC)
 _SIGNATURE_MODEL = "haiku"
 _LLM_PARALLEL = 4
@@ -1047,6 +1064,61 @@ def _cleaned_texts(conn: Connection[DictRow], emails: list[EmailView]) -> dict[i
     """Nội dung model nhận của từng email, cho trang shipment; chỉ đọc, không gọi model."""
     blocks = build_email_blocks(emails, load_party_directory(), signatures=_stored_signatures(conn))
     return {email_id: block.text for email_id, block in blocks.items()}
+
+
+@pickup_app.command("extract")
+def pickup_extract(
+    code: str = typer.Argument(..., help="Mã shipment."),
+    model: Annotated[str, typer.Option("--model", help="Model gọi qua Claude.")] = PICKUP_MODEL,
+) -> None:
+    """Trích xuất kiện hàng và địa chỉ lấy hàng từ email shipper, lưu vào PostgreSQL.
+
+    Gửi email (và PDF khi thiếu thông tin) cho Claude; in kết quả ra terminal.
+    """
+    with _friendly_errors():
+        if not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+            _fail("Thiếu CLAUDE_CODE_OAUTH_TOKEN trong .env, không gọi được Claude.")
+        database = DatabaseConfig.from_env()
+        data = _load_pickup_input(database, code.upper())
+        try:
+            info = asyncio.run(extract_pickup(data, model))
+        except RuntimeError as exc:
+            _fail(str(exc))
+        _save_pickup(database, data.code, info, model)
+        typer.echo(format_pickup(info, data.email_ids))
+
+
+def _load_pickup_input(database: DatabaseConfig, code: str) -> PickupInput:
+    data_dir = SyncConfig.from_env().data_dir
+    with make_dict_connection(database.database_url) as conn:
+        if pending_migrations(conn):
+            _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+        detail = ShipmentRepository(conn).get_shipment_detail(code)
+        if detail is None:
+            _fail(f"Không có shipment {code}.")
+        data = build_pickup_input(
+            detail,
+            gold=GoldRepository(conn).get_labels(code),
+            ai=AiGroupRepository(conn).get_for_shipment(code),
+            directory=load_party_directory(),
+            signatures=_stored_signatures(conn),
+            candidates=PickupRepository(conn).attachments_for([e.id for e in detail.emails]),
+            load_bytes=lambda sha: attachment_path(data_dir, sha).read_bytes(),
+        )
+    if data is None:
+        _fail(f"{code} chưa có email nhóm shipper gửi đến. Chọn Nhóm đúng trên web rồi chạy lại.")
+    return data
+
+
+def _save_pickup(database: DatabaseConfig, code: str, info: PickupInfo, model: str) -> None:
+    with make_dict_connection(database.database_url) as conn:
+        PickupRepository(conn).save_result(
+            code,
+            info,
+            model=model,
+            prompt_version=PICKUP_PROMPT_VERSION,
+            guide_version=guide_version(),
+        )
 
 
 @app.command("web")

@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-LB_PER_KG = 2.20462
+from falcon.backend.shipments.pickup import LB_PER_KG
 
 
 class Source(BaseModel):
