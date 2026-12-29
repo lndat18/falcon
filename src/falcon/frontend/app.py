@@ -1,7 +1,9 @@
 """FastAPI app: danh sách shipment, chi tiết shipment, tải file đính kèm."""
 
+import logging
 import re
 from collections import Counter
+from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Annotated, Any
@@ -184,8 +186,31 @@ def _entry_json(entry: PartyEntry) -> dict[str, str]:
     return {"kind": entry.kind, "value": entry.value, "party": entry.party.value}
 
 
+logger = logging.getLogger(__name__)
+
+CleanedTexts = Callable[[Connection[DictRow], list[EmailView]], Mapping[int, str]]
+"""`(conn, emails) -> {email_id: bản đã làm sạch}`; `cli` truyền vào (web không import agent)."""
+
+
+def _cleaned(
+    cleaned_texts: CleanedTexts | None, conn: Connection[DictRow], emails: list[EmailView]
+) -> Mapping[int, str]:
+    """Lỗi làm sạch không được làm hỏng trang."""
+    if cleaned_texts is None:
+        return {}
+    try:
+        return cleaned_texts(conn, emails)
+    except Exception as exc:  # noqa: BLE001 - chỉ là phần xem thêm
+        # Không log thông điệp: có thể chứa nội dung email.
+        logger.warning("Không làm sạch được email để hiện: %s", type(exc).__name__)
+        return {}
+
+
 def create_app(
-    pool: ConnectionPool[Connection[DictRow]], data_dir: Path, sync_interval_seconds: int = 300
+    pool: ConnectionPool[Connection[DictRow]],
+    data_dir: Path,
+    sync_interval_seconds: int = 300,
+    cleaned_texts: CleanedTexts | None = None,
 ) -> FastAPI:
     """Tạo app web.
 
@@ -193,6 +218,7 @@ def create_app(
         pool: Pool kết nối (autocommit, row dict) đã mở; người gọi quản lý vòng đời.
         data_dir: Thư mục gốc `DATA_DIR`.
         sync_interval_seconds: Chu kỳ sync, để biết khi nào báo sync bị chậm.
+        cleaned_texts: Hàm dựng bản đã làm sạch của các email; `None` thì không hiện.
 
     Returns:
         App FastAPI với các route GET đồng bộ.
@@ -292,6 +318,7 @@ def create_app(
             accept = _accept_groups(channels.channel_by_email, labels)
             context = {
                 "shipment": detail,
+                "cleaned": _cleaned(cleaned_texts, conn, detail.emails),
                 # Số thứ tự #n như `parties eval`/`llm-eval` in ra, để tìm email theo báo cáo.
                 "numbers": {e.id: n for n, e in enumerate(ordered, start=1)},
                 "today": date.today(),

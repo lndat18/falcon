@@ -5,17 +5,14 @@ tra từ bảng), subject, thân thư mới và chữ ký một dòng. Không c�
 nhóm do code tính cho cả email, để model không tin theo một nhãn có thể sai. Toàn bộ là hàm thuần.
 """
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from pydantic import BaseModel
 
-from falcon.agent.cleaning.email_cleaner import (
-    find_repeated_lines,
-    split_reply,
-    split_trailing_repeats,
-)
-from falcon.agent.cleaning.signature import extract_signature
-from falcon.backend.shipments.models import EmailView
+from falcon.agent.cleaning.parts import split_parts
+from falcon.agent.cleaning.signature import block_key, signature_text
+from falcon.backend.shipments.models import EmailView, SignatureFields
 from falcon.backend.shipments.parties import PartyDirectory, is_baylink
 
 MAX_PREVIOUS = 3
@@ -39,6 +36,7 @@ def build_email_blocks(
     emails: list[EmailView],
     directory: PartyDirectory,
     internal_addresses: frozenset[str] = frozenset(),
+    signatures: Mapping[str, SignatureFields] | None = None,
 ) -> dict[int, EmailBlock]:
     """Dựng khối cho mọi email của một shipment, khóa theo `email_id`.
 
@@ -49,29 +47,24 @@ def build_email_blocks(
         emails: Mọi email của shipment, thứ tự tùy ý.
         directory: Bảng tra nhóm.
         internal_addresses: Địa chỉ riêng lẻ của nhân viên Baylink ngoài domain Baylink.
+        signatures: Trường chữ ký đã rút, theo `block_key`.
 
     Returns:
         Khối từng email; `n` là số thứ tự theo `(sent_at, id)`, từ 1.
 
     """
     ordered = sorted(emails, key=lambda e: (e.sent_at or _EPOCH, e.id))
-    new_bodies = [split_reply(email.body_text)[0] for email in ordered]
-    by_sender: dict[str, list[str]] = {}
-    for email, new in zip(ordered, new_bodies, strict=True):
-        by_sender.setdefault(_sender_key(email), []).append(new)
-    repeated = {sender: find_repeated_lines(bodies) for sender, bodies in by_sender.items()}
-
     blocks: dict[int, EmailBlock] = {}
-    for number, (email, new) in enumerate(zip(ordered, new_bodies, strict=True), start=1):
-        body, signature_block = split_trailing_repeats(new, repeated[_sender_key(email)])
-        text = _render(
-            number,
-            email,
-            body or _NO_NEW_CONTENT,
-            _signature_line(signature_block, email, directory, internal_addresses),
-            directory,
-            internal_addresses,
-        )
+    known = signatures or {}
+    for number, (email, parts) in enumerate(zip(ordered, split_parts(ordered), strict=True), 1):
+        body, line = parts.body, ""
+        if parts.block:
+            fields = known.get(block_key(email.from_addr, parts.block))
+            line = signature_text(email.from_name, email.from_addr, fields)
+            if not line:
+                # Chưa rút được: giữ nguyên khối, thà thừa còn hơn mất.
+                body = f"{body}\n\n{parts.block}".strip()
+        text = _render(number, email, body or _NO_NEW_CONTENT, line, directory, internal_addresses)
         blocks[email.id] = EmailBlock(n=number, email_id=email.id, text=text)
     return blocks
 
@@ -130,7 +123,7 @@ def _render(
         lines.append("Attachments: " + "; ".join(documents))
     lines += ["Body:", body]
     if signature:
-        lines.append(f"-- {signature}")
+        lines.append(f"--\n{signature}")
     lines.append("</email>")
     return "\n".join(lines)
 
@@ -150,25 +143,6 @@ def _group_of(address: str, directory: PartyDirectory, internal_addresses: froze
         return _INTERNAL_GROUP
     channel = directory.channel_of(address)
     return channel.value if channel else _UNKNOWN_GROUP
-
-
-def _signature_line(
-    block: str,
-    email: EmailView,
-    directory: PartyDirectory,
-    internal_addresses: frozenset[str],
-) -> str:
-    """`tên | công ty | địa chỉ email`; nhân viên Baylink không kèm địa chỉ email."""
-    if not block:
-        return ""
-    signature = extract_signature(block, email.from_name, email.from_addr)
-    internal = _group_of(email.from_addr, directory, internal_addresses) == _INTERNAL_GROUP
-    parts = [signature.name, signature.company, None if internal else signature.email]
-    return " | ".join(part for part in parts if part)
-
-
-def _sender_key(email: EmailView) -> str:
-    return email.from_addr.strip().lower()
 
 
 def _format_time(sent_at: datetime | None) -> str:

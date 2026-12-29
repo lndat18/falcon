@@ -7,7 +7,7 @@ liệu không tin cậy nên không công cụ, không nạp cấu hình dự á
 """
 
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Literal
 
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
@@ -20,7 +20,7 @@ from falcon.agent.classification.email_input import (
 )
 from falcon.agent.classification.lookback import MAX_LOOKBACK, lookback_chain
 from falcon.agent.classification.rubric import Rubric
-from falcon.backend.shipments.models import EmailView
+from falcon.backend.shipments.models import EmailView, SignatureFields
 from falcon.backend.shipments.parties import PartyDirectory
 
 PROMPT_VERSION = "v3.0"
@@ -151,6 +151,7 @@ async def classify_email(
     blocks: dict[int, EmailBlock] | None = None,
     internal_addresses: frozenset[str] = frozenset(),
     rubric: Rubric | None = None,
+    signatures: Mapping[str, SignatureFields] | None = None,
 ) -> EmailClassification:
     """Phân loại một email, lùi từng email một (tối đa `MAX_LOOKBACK`) khi model chưa chắc.
 
@@ -163,6 +164,7 @@ async def classify_email(
         blocks: Kết quả `build_email_blocks` đã tính sẵn cho cả shipment; `None` thì tự dựng.
         internal_addresses: Địa chỉ riêng lẻ của nhân viên Baylink ngoài domain Baylink.
         rubric: Rubric mà `classify_fn` đang dùng; để đối chiếu mã luật model dẫn.
+        signatures: Trường chữ ký đã rút, theo `block_key`; dùng khi tự dựng `blocks`.
 
     Returns:
         `final_status="classified"` khi model chắc (high/medium), bằng chứng có trong input và (khi
@@ -176,7 +178,7 @@ async def classify_email(
     if email is None:
         raise KeyError(email_id)
     if blocks is None:
-        blocks = build_email_blocks(emails, directory, internal_addresses)
+        blocks = build_email_blocks(emails, directory, internal_addresses, signatures)
     chain = lookback_chain(email, emails, MAX_LOOKBACK)
 
     used = 0

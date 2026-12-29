@@ -25,7 +25,7 @@ from falcon.agent.classification.rubric import (
     version_number,
 )
 from falcon.backend.shipments.evaluation import prediction_key
-from falcon.backend.shipments.models import ShipmentDetail
+from falcon.backend.shipments.models import ShipmentDetail, SignatureFields
 from falcon.backend.shipments.parties import (
     INTERNAL_DOMAINS,
     Channel,
@@ -137,6 +137,7 @@ def build_dev_set(
     labels: Mapping[int, Channel],
     holdout_email_ids: frozenset[int],
     directory: PartyDirectory,
+    signatures: Mapping[str, SignatureFields] | None = None,
 ) -> list[DevEmail]:
     """Dựng bộ email dev có nhãn cho Opus.
 
@@ -148,6 +149,7 @@ def build_dev_set(
         labels: Nhãn chuẩn theo `email_id`; email không có nhãn bị bỏ.
         holdout_email_ids: Mọi email thuộc shipment giữ riêng.
         directory: Bảng tra.
+        signatures: Trường chữ ký đã rút, để input giống lúc chạy thật.
 
     Returns:
         Email dev theo thứ tự `(k, n)`.
@@ -159,7 +161,7 @@ def build_dev_set(
     dev: list[DevEmail] = []
     seen: set[int] = set()
     for k, shipment in enumerate(sorted(shipments, key=lambda s: s.code), start=1):
-        blocks = build_email_blocks(shipment.emails, directory)
+        blocks = build_email_blocks(shipment.emails, directory, signatures=signatures)
         for email in sorted(shipment.emails, key=lambda e: blocks[e.id].n):
             if email.id not in labels or email.id in seen:
                 continue

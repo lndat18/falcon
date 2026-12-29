@@ -5,24 +5,17 @@ trích dẫn, bỏ chữ ký lặp lại, liệt kê file chứng từ. Kết qu
 `render()` để lấy chuỗi đưa vào prompt.
 """
 
+from collections.abc import Mapping
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, Field
 
-from falcon.agent.cleaning.email_cleaner import (
-    find_repeated_lines,
-    is_header_line,
-    normalize_line,
-    split_reply,
-    split_trailing_repeats,
-)
+from falcon.agent.cleaning.email_cleaner import is_header_line, normalize_line
 from falcon.agent.cleaning.known_templates import collapse_pickup_request
-from falcon.agent.cleaning.signature import (
-    extract_signature,
-    format_signature,
-    is_internal,
-)
+from falcon.agent.cleaning.parts import EmailParts, split_parts
+from falcon.agent.cleaning.signature import block_key, signature_text
 from falcon.backend.shipments import EmailView, ShipmentDetail
+from falcon.backend.shipments.models import SignatureFields
 from falcon.backend.shipments.parties import (
     Channel,
     Direction,
@@ -53,7 +46,7 @@ class CleanEmail(BaseModel):
     direction: Direction = Direction.IN
     body: str
     signature: str = Field(
-        default="", description="Chữ ký rút gọn một dòng: tên, công ty, email, điện thoại."
+        default="", description="Chữ ký rút gọn một dòng: tên, công ty, địa chỉ, điện thoại."
     )
     quoted_extra: str = Field(
         default="",
@@ -98,41 +91,34 @@ def build_extraction_input(
     shipment: ShipmentDetail,
     internal_addresses: frozenset[str] = frozenset(),
     parties: PartyDirectory | None = None,
+    signatures: Mapping[str, SignatureFields] | None = None,
 ) -> ExtractionInput:
     """Làm sạch các email của shipment thành input cho agent.
 
     Args:
         shipment: Shipment kèm toàn bộ email, đọc từ `ShipmentRepository`.
-        internal_addresses: Địa chỉ riêng lẻ của nhân viên Baylink không thuộc domain
-            `baylinkusa.com` (ví dụ Gmail), để bỏ địa chỉ trong chữ ký của họ.
+        internal_addresses: Không còn dùng (chữ ký của mọi người gửi được xử lý như
+            nhau); giữ để không đổi chữ ký hàm.
         parties: Bảng tra kênh; mặc định đọc từ `config/parties.toml`.
+        signatures: Trường chữ ký đã rút, theo `block_key`.
 
     Returns:
-        `ExtractionInput` với email xếp cũ → mới. Chữ ký ở cuối mỗi thư được rút thành một
-        dòng (xem `signature`); thư không có khối chữ ký lặp lại thì để nguyên.
+        `ExtractionInput` với email xếp cũ → mới. Chữ ký ở cuối mỗi thư được thay bằng các dòng
+        tên, email, công ty, địa chỉ, điện thoại (xem `signature`); khối chưa rút được thì
+        nằm lại cuối thân.
 
     """
     directory = parties if parties is not None else load_party_directory()
     emails = sorted(shipment.emails, key=lambda e: (e.sent_at or _EPOCH, e.id))
     threads = group_threads(emails)
     thread_of = {e.id: t.index for t in threads for e in t.emails}
-    splits = [split_reply(email.body_text) for email in emails]
-
-    new_bodies_by_sender: dict[str, list[str]] = {}
-    for email, (new, _) in zip(emails, splits, strict=True):
-        new_bodies_by_sender.setdefault(_sender_key(email), []).append(new)
-    repeated_by_sender = {
-        sender: find_repeated_lines(bodies) for sender, bodies in new_bodies_by_sender.items()
-    }
 
     seen_lines: set[str] = set()
     seen_documents: set[tuple[str, int]] = set()
     cleaned: list[CleanEmail] = []
-    for email, (new, quoted) in zip(emails, splits, strict=True):
-        sender = _sender_key(email)
-        seen_lines.update(normalize_line(line) for line in new.splitlines())
-        body, block = split_trailing_repeats(new, repeated_by_sender[sender])
-        signature = _compact_signature(block, email, internal_addresses)
+    for email, parts in zip(emails, split_parts(emails), strict=True):
+        seen_lines.update(normalize_line(line) for line in parts.new.splitlines())
+        body, signature = _compact_signature(parts, email, signatures or {})
         group = group_email(email, directory)
         cleaned.append(
             CleanEmail(
@@ -146,7 +132,7 @@ def build_extraction_input(
                 direction=group.direction,
                 body=collapse_pickup_request(body),
                 signature=signature,
-                quoted_extra=_novel_quoted_lines(quoted, seen_lines),
+                quoted_extra=_novel_quoted_lines(parts.quoted, seen_lines),
                 documents=_new_documents(email, seen_documents),
             )
         )
@@ -162,16 +148,22 @@ def _describe_address(address: str, directory: PartyDirectory) -> str:
     return f"{address} [{channel.value if channel else 'unknown'}]"
 
 
-def _compact_signature(block: str, email: EmailView, internal_addresses: frozenset[str]) -> str:
-    if not block:
-        return ""
-    signature = extract_signature(block, email.from_name, email.from_addr)
-    internal = is_internal(email.from_addr, internal_addresses)
-    return format_signature(signature, include_address=not internal)
-
-
-def _sender_key(email: EmailView) -> str:
-    return email.from_addr.strip().lower()
+def _compact_signature(
+    parts: EmailParts,
+    email: EmailView,
+    signatures: Mapping[str, SignatureFields],
+) -> tuple[str, str]:
+    """`(thân, chữ ký rút gọn)`; chưa rút được thì khối nằm lại cuối thân và chữ ký rỗng."""
+    if not parts.block:
+        return parts.body, ""
+    line = signature_text(
+        email.from_name,
+        email.from_addr,
+        signatures.get(block_key(email.from_addr, parts.block)),
+    )
+    if line:
+        return parts.body, line
+    return f"{parts.body}\n\n{parts.block}".strip(), ""
 
 
 def _novel_quoted_lines(quoted: str, seen_lines: set[str]) -> str:
@@ -232,7 +224,7 @@ def render_email(email: CleanEmail) -> str:
         header += f' documents="{"; ".join(email.documents)}"'
     lines = [header + ">", email.body or "(không có nội dung mới)"]
     if email.signature:
-        lines.append(f"-- {email.signature}")
+        lines.append(f"--\n{email.signature}")
     if email.quoted_extra:
         lines += ["[thư cũ được trích dẫn, chưa thấy ở email nào trước đó]", email.quoted_extra]
     lines.append("</email>")
