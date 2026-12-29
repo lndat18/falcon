@@ -7,6 +7,7 @@ import pytest
 
 from falcon.agent.cleaning.signature import (
     block_key,
+    check_repeated_block,
     is_internal,
     signature_text,
     split_signature,
@@ -334,3 +335,140 @@ def test_split_signature_block_under_limit_is_cut_mục_4_4() -> None:
     body, block = split_signature(f"Cargo is ready.\n\nRegards,\n{SIGNATURE}\n{_notes(20)}")
     assert body.strip() == "Cargo is ready."
     assert "Zeta Freight LLC" in block
+
+
+# --- dòng tài xế và số tham chiếu sau câu chào (mục 4.4) ---
+
+DRIVER_PHONE = "555-010-7788"
+
+REFERENCES = [
+    "AWB 999-12345675",
+    "MAWB# 999-12345675",
+    "HAWB no. ZF12345",
+    "BOL number 778812",
+    "PRO: 45678901",
+    "PO 4471",
+    "PO #4471",
+    "PO no.: 4471",
+    "Tracking number: ZZ99900011",
+    "tracking # 5550001234",
+]
+
+NOT_REFERENCES = [
+    "PO Box 1234",
+    "PO Box 1234, Springfield, IL 60000",
+    "PRO 123",
+    "AWB to follow, Suite 4471",
+    "Expo 2026 exhibitor",
+]
+
+
+def _after_signature(*lines: str) -> str:
+    return "\n".join(["Cargo is ready.", "", "Regards,", SIGNATURE, "", *lines])
+
+
+def _assert_kept(body: str, block: str, *kept: str) -> None:
+    body_lines = [line.strip() for line in body.splitlines()]
+    block_lines = [line.strip() for line in block.splitlines()]
+    for line in kept:
+        assert line in body_lines
+        assert line not in block_lines
+    assert "Cargo is ready." in body_lines
+    assert "Zeta Freight LLC" in block_lines
+    assert "Tel: 555-010-2233" in block_lines
+    assert "Zeta Freight LLC" not in body_lines
+
+
+def _assert_cut(body: str, block: str, *cut: str) -> None:
+    block_lines = [line.strip() for line in block.splitlines()]
+    for line in cut:
+        assert line in block_lines
+        assert line not in body
+    assert body.strip() == "Cargo is ready."
+
+
+@pytest.mark.parametrize(
+    "driver",
+    ["Driver: John Doe", "Our driver is John Doe", f"DRIVER John Doe {DRIVER_PHONE}"],
+)
+def test_split_signature_keeps_driver_line_mục_4_4(driver: str) -> None:
+    body, block = split_signature(_after_signature(driver))
+    _assert_kept(body, block, driver)
+
+
+@pytest.mark.parametrize("phone", [DRIVER_PHONE, "(555) 010-7788", "+1 555 010 7788"])
+def test_split_signature_keeps_phone_only_line_after_driver_mục_4_4(phone: str) -> None:
+    body, block = split_signature(_after_signature("Driver: John Doe", phone))
+    _assert_kept(body, block, "Driver: John Doe", phone)
+
+
+def test_split_signature_keeps_driver_lines_right_after_closer_mục_4_4() -> None:
+    text = f"Cargo is ready.\n\nThanks,\nDriver: John Doe\n{DRIVER_PHONE}\n{SIGNATURE}"
+    body, block = split_signature(text)
+    _assert_kept(body, block, "Driver: John Doe", DRIVER_PHONE)
+
+
+def test_split_signature_cuts_phone_line_without_driver_mục_4_4() -> None:
+    body, block = split_signature(_after_signature(DRIVER_PHONE))
+    _assert_cut(body, block, DRIVER_PHONE)
+
+
+def test_split_signature_keeps_only_the_immediately_following_phone_mục_4_4() -> None:
+    body, block = split_signature(_after_signature("Driver: John Doe", "Dock B", DRIVER_PHONE))
+    _assert_kept(body, block, "Driver: John Doe")
+    assert DRIVER_PHONE in block
+    assert DRIVER_PHONE not in body
+
+
+def test_split_signature_keeps_only_one_phone_line_after_driver_mục_4_4() -> None:
+    second = "555-010-8899"
+    body, block = split_signature(_after_signature("Driver: John Doe", DRIVER_PHONE, second))
+    _assert_kept(body, block, "Driver: John Doe", DRIVER_PHONE)
+    assert second in block
+    assert second not in body
+
+
+def test_split_signature_cuts_non_phone_line_after_driver_mục_4_4() -> None:
+    body, block = split_signature(_after_signature("Driver: John Doe", "Omega Cargo Inc"))
+    _assert_kept(body, block, "Driver: John Doe")
+    assert "Omega Cargo Inc" in block
+    assert "Omega Cargo Inc" not in body
+
+
+def test_split_signature_driver_must_be_a_word_mục_4_4() -> None:
+    body, block = split_signature(_after_signature("Screwdriver Supply"))
+    _assert_cut(body, block, "Screwdriver Supply")
+
+
+@pytest.mark.parametrize("reference", REFERENCES)
+def test_split_signature_keeps_shipment_reference_mục_4_4(reference: str) -> None:
+    body, block = split_signature(_after_signature(reference))
+    _assert_kept(body, block, reference)
+
+
+@pytest.mark.parametrize("line", NOT_REFERENCES)
+def test_split_signature_cuts_non_reference_line_mục_4_4(line: str) -> None:
+    body, block = split_signature(_after_signature(line))
+    _assert_cut(body, block, line)
+
+
+@pytest.mark.parametrize(
+    "kept",
+    [
+        ["Driver: John Doe"],
+        ["Driver: John Doe", DRIVER_PHONE],
+        ["AWB 999-12345675"],
+        ["PO #4471"],
+        ["Tracking number: ZZ99900011"],
+    ],
+    ids=["driver", "driver_phone", "awb", "po", "tracking"],
+)
+def test_check_repeated_block_keeps_driver_and_reference_lines_mục_4_4(kept: list[str]) -> None:
+    body, block = check_repeated_block("Cargo is ready.", "\n".join([SIGNATURE, *kept]))
+    _assert_kept(body, block, *kept)
+
+
+@pytest.mark.parametrize("line", [DRIVER_PHONE, "PO Box 1234", "PRO 123"])
+def test_check_repeated_block_cuts_other_lines_mục_4_4(line: str) -> None:
+    body, block = check_repeated_block("Cargo is ready.", f"{SIGNATURE}\n{line}")
+    _assert_cut(body, block, line)
