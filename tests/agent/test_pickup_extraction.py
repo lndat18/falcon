@@ -851,8 +851,16 @@ def _sig(value: str) -> Sourced:
 
 def _office() -> PickupInfo:
     """Mọi trường chữ ký được phép điền."""
-    values = ("Zeta Widgets", "9 Office Way", "Sampletown", "CA", "90001")
-    values += ("Pat Sample", "555-010-2233", "pat@acme-widgets.example")
+    values = [
+        "Zeta Widgets",
+        "9 Office Way",
+        "Sampletown",
+        "CA",
+        "90001",
+        "Pat Sample",
+        "555-010-2233",
+        "pat@acme-widgets.example",
+    ]
     return PickupInfo(
         **{name: _sig(value) for name, value in zip(_SIGNATURE_FILLS, values, strict=True)}
     )
@@ -889,8 +897,8 @@ def test_merge_signature_keeps_existing_values() -> None:
 
 def test_merge_signature_ignores_other_fields() -> None:
     """Mục 4.5, 5.2: không bao giờ điền kiện hàng, tổng cân hay trường khác."""
-    others = ("total_weight", "ready_date", "pickup_hours", "reference", "commodity")
-    others += ("hazmat", "stackable", "transport_note")
+    others = ["total_weight", "ready_date", "pickup_hours", "reference", "commodity"]
+    others += ["hazmat", "stackable", "transport_note"]
     signature = PickupInfo(
         packages=[PackageLine(quantity=_sig("2"), length=_sig("48"))],
         total_weight_unit="kg",
