@@ -2,8 +2,8 @@
 {% block title %}{{ shipment.code }}{% endblock %}
 {% block head_extra %}<script>try{document.documentElement.dataset.density=localStorage.getItem("falcon.density")||"normal"}catch(e){document.documentElement.dataset.density="normal"}</script>
 <style>
-  /* Nút Giữ riêng đang bật. */
-  .holdout-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  /* Nút Giữ riêng, Pickup đang bật. */
+  .holdout-btn.active, .pickup-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
   /* Email lệch: nhãn bạn chọn khác nhóm code gán. Làm nổi hàng và cho lọc riêng để duyệt lại. */
   a.row.mismatch { background: var(--c-unknown-bg); box-shadow: inset 3px 0 0 var(--unread); }
   a.row.mismatch.selected { background: var(--select); }
@@ -19,6 +19,11 @@
   .pane details.cleaned summary { cursor: pointer; font-weight: 600; }
   .pane details.cleaned pre { max-height: 50vh; overflow: auto; margin: .4rem 0 0; white-space: pre-wrap;
     overflow-wrap: anywhere; font: inherit; background: var(--bg); border-radius: var(--r-ctl); padding: .8rem; }
+  /* Khung Thông tin pickup, thay chỗ khung đọc email. */
+  .pickup-pane { overflow-y: auto; }
+  .pickup-body h3 { margin: 1rem 0 .4rem; font-size: 1rem; }
+  .pickup-body dl { justify-content: start; }
+  .pickup-body ul { margin: 0; padding-left: 1.2rem; overflow-wrap: anywhere; }
 </style>{% endblock %}
 {% block body_class %}fill{% endblock %}
 {% block main_class %}fill{% endblock %}
@@ -83,6 +88,8 @@
     <button type="submit" class="holdout-btn{{ ' active' if holdout }}" aria-pressed="{{ 'true' if holdout else 'false' }}"
             title="{{ 'Đang giữ riêng: shipment này chỉ dùng để đo, không tự thêm vào bảng tra. Bấm để bỏ.' if holdout else 'Giữ riêng shipment này làm bài kiểm tra: không tự thêm vào bảng tra, chỉ dùng để đo độ đúng trên dữ liệu chưa từng thấy. Bấm trước khi duyệt.' }}">{{ 'Giữ riêng ✓' if holdout else 'Giữ riêng' }}</button>
   </form>
+  <button type="button" id="pickup-toggle" class="pickup-btn" aria-pressed="false" aria-controls="pickup-panel"
+          title="Thông tin kiện hàng và địa chỉ lấy hàng để book trucker">Pickup</button>
   <button type="button" id="mail-dark-toggle" aria-pressed="false"
           title="Đảo màu thân mail sang nền tối (ảnh cũng bị đảo màu)">Nền tối thân mail</button>
   <input type="search" id="mail-search" maxlength="64" placeholder="Tìm: #23, người gửi, domain, nội dung"
@@ -195,6 +202,10 @@
       {% endif %}
     </article>
     {% endfor %}
+    <section class="pane pickup-pane" id="pickup-panel" aria-label="Thông tin pickup" hidden>
+      {% if pickup %}{% include "_pickup.html" %}
+      {% else %}<p class="muted">Không đọc được thông tin pickup.</p>{% endif %}
+    </section>
   </section>
 </div>
 <script>
@@ -326,6 +337,7 @@
     updateUnread();
   }
   function select(id, moveFocus = false) {
+    closePickup();
     const row = rows.find((r) => r.dataset.emailId === id) ?? rows[0];
     if (!row) return;
     for (const r of allRows) r.classList.toggle("selected", r.dataset.emailId === row.dataset.emailId);
@@ -344,6 +356,45 @@
     }
     markRead(row);
   }
+  // Khung pickup (pickup_extraction_spec.md mục 6.4): thay chỗ email đang xem, chọn email thì đóng.
+  const pickupPanel = document.getElementById("pickup-panel");
+  const pickupToggle = document.getElementById("pickup-toggle");
+  let pickupTimer = null;
+  function showPickup(open) {
+    pickupPanel.hidden = !open;
+    pickupToggle.setAttribute("aria-pressed", String(open));
+    pickupToggle.classList.toggle("active", open);
+    const current = document.querySelector("#by-day a.row.selected")?.dataset.emailId;
+    for (const pane of panes) pane.hidden = open || pane.dataset.emailId !== current;
+  }
+  function closePickup() {
+    if (!pickupPanel.hidden) showPickup(false);
+  }
+  pickupToggle.addEventListener("click", () => showPickup(pickupPanel.hidden));
+  // Bấm lại đúng email đang chọn (hash không đổi) cũng phải đóng khung.
+  document.addEventListener("click", (event) => {
+    if (event.target.closest('a[href^="#email-"]')) closePickup();
+  });
+  // Đang chờ hoặc đang chạy thì hỏi lại mảnh mỗi 3 giây.
+  const pickupPath = `/shipments/${encodeURIComponent(SHIPMENT)}/pickup`;
+  function watchPickup() {
+    clearTimeout(pickupTimer);
+    const status = pickupPanel.querySelector(".pickup-body")?.dataset.status;
+    if (status === "pending" || status === "running") pickupTimer = setTimeout(() => loadPickup("GET"), 3000);
+  }
+  async function loadPickup(method) {
+    const res = await fetch(pickupPath, { method, cache: "no-store" }).catch(() => null);
+    if (res && res.ok) pickupPanel.innerHTML = await res.text();
+    else if (method === "POST") alert("Không gửi được yêu cầu trích xuất. Tải lại trang rồi thử lại.");
+    watchPickup();
+  }
+  pickupPanel.addEventListener("submit", (event) => {
+    event.preventDefault();
+    document.getElementById("pickup-run").disabled = true;
+    loadPickup("POST");
+  });
+  watchPickup();
+
   const fromHash = (moveFocus = false) => select(location.hash.replace(/^#email-/, ""), moveFocus === true);
   window.addEventListener("hashchange", () => fromHash(true));
   fromHash();

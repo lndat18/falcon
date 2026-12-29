@@ -1,4 +1,4 @@
-"""Lệnh `falcon pickup extract` (`pickup_extraction_spec.md` mục 5.3) với chỗ ghép giả.
+"""Lệnh `falcon pickup extract|run` (`pickup_extraction_spec.md` mục 5.3, 6.2), chỗ ghép giả.
 
 Theo quy ước các test CLI khác, `falcon.cli` dùng các tên `make_dict_connection`,
 `pending_migrations`, `load_party_directory`, `ShipmentRepository`, `GoldRepository`,
@@ -6,8 +6,10 @@ Theo quy ước các test CLI khác, `falcon.cli` dùng các tên `make_dict_con
 `extract_pickup` thật vẫn chạy, chỉ thay `CallFn` bằng bản giả: không gọi model.
 """
 
+import asyncio
+import re
 from collections.abc import Collection, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -68,6 +70,11 @@ class Env:
         self.responses: list[dict[str, object] | Exception] = [_body_reply(), _doc_reply()]
         self.calls: list[tuple[list[Document], str]] = []
         self.saved: list[dict[str, Any]] = []
+        self.codes = {"AE-10001"}
+        self.broken: dict[str, Exception] = {}
+        self.queue: list[str] = []
+        self.finished: list[str] = []
+        self.failed: list[tuple[str, str]] = []
         self.candidates = [
             self.candidate("packing.pdf", SHA, "application/pdf"),
             self.candidate("notes.docx", "cd" * 32, "application/msword"),
@@ -122,9 +129,11 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
             pass
 
         def get_shipment_detail(self, code: str) -> ShipmentDetail | None:
-            if code.upper() != "AE-10001":
+            if code.upper() in state.broken:
+                raise state.broken[code.upper()]
+            if code.upper() not in state.codes:
                 return None
-            return ShipmentDetail(code="AE-10001", emails=state.emails)
+            return ShipmentDetail(code=code.upper(), emails=state.emails)
 
     class FakeGold:
         def __init__(self, conn: object) -> None:
@@ -175,6 +184,15 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
 
         def get(self, code: str) -> None:
             return None
+
+        def claim_next(self, stale_after: timedelta = timedelta(minutes=10)) -> str | None:
+            return state.queue.pop(0) if state.queue else None
+
+        def finish(self, code: str) -> None:
+            state.finished.append(code)
+
+        def fail(self, code: str, error: str) -> None:
+            state.failed.append((code, error))
 
     async def fake_extract(
         data: PickupInput, model: str = "opus", call: object = None
@@ -285,3 +303,170 @@ def test_extract_second_pass_failure_saves_first_result(env: Env) -> None:
     assert info.city.value == "Testville"
     assert info.zip_code is None
     assert any(line.startswith("documents:") for line in info.conflicts)
+
+
+# `falcon pickup run` (mục 6.2)
+
+NO_EMAIL = "Chưa có email nhóm shipper gửi đến."
+
+
+class StopLoop(BaseException):
+    """Thoát vòng `--loop` trong test."""
+
+
+def run_queue(*args: str) -> Any:
+    return CliRunner().invoke(app, ["pickup", "run", *args])
+
+
+@pytest.fixture
+def queued(env: Env) -> Env:
+    """Hai yêu cầu đang chờ; không có PDF nên mỗi shipment một lượt gọi."""
+    env.codes = {"AE-10001", "AE-10002"}
+    env.candidates = []
+    env.queue = ["AE-10001", "AE-10002"]
+    env.responses = [_body_reply(), _body_reply()]
+    return env
+
+
+def test_run_processes_all_requests_then_exits(queued: Env) -> None:
+    """Mục 6.2: không `--loop` thì xử lý hết rồi thoát mã 0; xong thì lưu và `finish`."""
+    result = run_queue()
+    assert result.exit_code == 0, result.output
+    assert [s["code"] for s in queued.saved] == ["AE-10001", "AE-10002"]
+    assert [s["model"] for s in queued.saved] == ["opus", "opus"]
+    assert all(s["prompt_version"] for s in queued.saved)
+    assert queued.finished == ["AE-10001", "AE-10002"]
+    assert (queued.failed, queued.queue) == ([], [])
+
+
+def test_run_without_requests(env: Env) -> None:
+    """Mục 6.2: không có việc thì thoát mã 0, không gọi model."""
+    result = run_queue()
+    assert result.exit_code == 0, result.output
+    assert (env.calls, env.saved, env.finished, env.failed) == ([], [], [], [])
+
+
+def test_run_model_option(queued: Env) -> None:
+    """Mục 6.2: `--model`."""
+    result = run_queue("--model", "opus-x")
+    assert result.exit_code == 0, result.output
+    assert [model for _, model in queued.calls] == ["opus-x", "opus-x"]
+    assert [s["model"] for s in queued.saved] == ["opus-x", "opus-x"]
+
+
+def test_run_reads_documents_like_extract(env: Env) -> None:
+    """Mục 6.2: mỗi yêu cầu làm như `pickup extract` (đọc PDF khi thiếu trường)."""
+    env.queue = ["AE-10001"]
+    result = run_queue()
+    assert result.exit_code == 0, result.output
+    assert env.calls[1][0] == [Document(filename="packing.pdf", data=b"%PDF-fake")]
+    assert env.saved[0]["info"].zip_code.filename == "packing.pdf"
+    assert env.finished == ["AE-10001"]
+
+
+def test_run_without_inbound_shipper_email_fails_request(queued: Env) -> None:
+    """Mục 6.2: `fail` với đúng thông báo, không gọi model."""
+    queued.queue = ["AE-10001"]
+    queued.emails = [queued.emails[0].model_copy(update={"from_addr": OPS, "to_addrs": [SHIPPER]})]
+    result = run_queue()
+    assert result.exit_code == 0, result.output
+    assert queued.failed == [("AE-10001", NO_EMAIL)]
+    assert (queued.calls, queued.saved, queued.finished) == ([], [], [])
+
+
+def test_run_model_error_fails_request_and_continues(queued: Env) -> None:
+    """Mục 6.2: `RuntimeError` của `extract_pickup` thì `fail` với thông báo đó; giữ kết quả cũ."""
+    queued.responses = [ValueError("SECRET-BODY"), _body_reply()]
+    result = run_queue()
+    assert result.exit_code == 0, result.output
+    assert queued.failed == [("AE-10001", "Không trích xuất được AE-10001: ValueError")]
+    assert [s["code"] for s in queued.saved] == ["AE-10002"]
+    assert queued.finished == ["AE-10002"]
+
+
+@pytest.mark.parametrize("error", [ValueError("SECRET-DETAIL"), OSError("SECRET-DETAIL")])
+def test_run_other_error_records_only_type(
+    queued: Env, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    """Mục 6.2: lỗi riêng một shipment thì `fail` bằng tên loại lỗi, làm tiếp yêu cầu sau."""
+    queued.broken = {"AE-10001": error}
+    queued.responses = [_body_reply()]
+    result = run_queue()
+    assert result.exit_code == 0, result.output
+    ((code, message),) = queued.failed
+    assert code == "AE-10001"
+    assert type(error).__name__ in message
+    assert "SECRET" not in message
+    assert "SECRET" not in result.output + caplog.text
+    assert [s["code"] for s in queued.saved] == ["AE-10002"]
+    assert queued.finished == ["AE-10002"]
+
+
+def test_run_missing_token(queued: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mục 6.2: thiếu `CLAUDE_CODE_OAUTH_TOKEN` thì báo và thoát mã 1."""
+    monkeypatch.delenv("CLAUDE_CODE_OAUTH_TOKEN")
+    result = run_queue()
+    assert result.exit_code == 1
+    assert "CLAUDE_CODE_OAUTH_TOKEN" in result.output
+    assert queued.queue == ["AE-10001", "AE-10002"]
+    assert queued.calls == []
+
+
+def test_run_missing_table(queued: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mục 6.2: thiếu bảng thì báo và thoát mã 1."""
+    monkeypatch.setattr("falcon.cli.pending_migrations", lambda conn: [15])
+    result = run_queue()
+    assert result.exit_code == 1
+    assert "migrate" in result.output
+    assert queued.queue == ["AE-10001", "AE-10002"]
+    assert queued.calls == []
+
+
+def test_run_loop_waits_5_seconds_when_idle(queued: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Mục 6, 6.2: `--loop` làm hết việc rồi mới chờ 5 giây, sau đó hỏi lại."""
+    delays: list[float] = []
+    finished_at_sleep: list[int] = []
+    real_sleep = asyncio.sleep
+    queued.codes.add("AE-10003")
+    queued.responses.append(_body_reply())
+
+    def record(seconds: float) -> None:
+        delays.append(seconds)
+        finished_at_sleep.append(len(queued.finished))
+        if len(delays) == 1:
+            queued.queue.append("AE-10003")
+        else:
+            raise StopLoop
+
+    async def fake_async_sleep(seconds: float, result: Any = None) -> Any:
+        if seconds >= 1:
+            record(seconds)
+            seconds = 0
+        return await real_sleep(seconds, result)
+
+    monkeypatch.setattr("time.sleep", record)
+    monkeypatch.setattr("asyncio.sleep", fake_async_sleep)
+    with pytest.raises(StopLoop):
+        CliRunner().invoke(app, ["pickup", "run", "--loop"], catch_exceptions=False)
+    assert delays == [5, 5]
+    assert finished_at_sleep == [2, 3]
+
+
+def test_compose_has_extract_service() -> None:
+    """Mục 6.2: service `extract` chạy `pickup run --loop`, cấu hình như `classify`."""
+    compose = (Path(__file__).parents[2] / "docker-compose.yml").read_text(encoding="utf-8")
+    match = re.search(r"^  extract:\n((?:(?:    .*)?\n)+)", compose, re.MULTILINE)
+    assert match is not None, "thiếu service extract"
+    block = match.group(1)
+    command = re.search(r"command:(.*)", block)
+    assert command is not None
+    assert re.findall(r"[\w-]+", command.group(1))[:3] == ["pickup", "run", "--loop"]
+    for setting in (
+        "<<: *app",
+        "restart: unless-stopped",
+        "user:",
+        "DATABASE_URL:",
+        "DATA_DIR:",
+        "CLAUDE_CONFIG_DIR:",
+    ):
+        assert setting in block

@@ -75,6 +75,21 @@ services:
     depends_on:
       migrate: {condition: service_completed_successfully}
 
+  # Đọc thông tin pickup khi user bấm "Trích xuất" trên web (pickup_extraction_spec.md mục 6).
+  # Gửi email và PDF của shipment đó cho Claude; cần CLAUDE_CODE_OAUTH_TOKEN trong .env.
+  extract:
+    <<: *app
+    command: ["pickup", "run", "--loop"]
+    restart: unless-stopped
+    user: "${FALCON_UID:-1000}:${FALCON_GID:-1000}"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-falcon}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-falcon}
+      DATA_DIR: /data
+      TZ: ${TZ:-America/New_York}
+      CLAUDE_CONFIG_DIR: /tmp/claude  # uid này không có thư mục home trong image
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+
   web:
     <<: *app
     command: ["web", "--host", "0.0.0.0"]

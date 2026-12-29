@@ -138,6 +138,7 @@ _EPOCH = datetime.min.replace(tzinfo=UTC)
 _SIGNATURE_MODEL = "haiku"
 _LLM_PARALLEL = 4
 _CLASSIFY_INTERVAL_SECONDS = 300
+_PICKUP_POLL_SECONDS = 5
 
 
 @app.callback()
@@ -1096,18 +1097,24 @@ def _load_pickup_input(database: DatabaseConfig, code: str) -> PickupInput:
         detail = ShipmentRepository(conn).get_shipment_detail(code)
         if detail is None:
             _fail(f"Không có shipment {code}.")
-        data = build_pickup_input(
-            detail,
-            gold=GoldRepository(conn).get_labels(code),
-            ai=AiGroupRepository(conn).get_for_shipment(code),
-            directory=load_party_directory(),
-            signatures=_stored_signatures(conn),
-            candidates=PickupRepository(conn).attachments_for([e.id for e in detail.emails]),
-            load_bytes=lambda sha: attachment_path(data_dir, sha).read_bytes(),
-        )
+        data = _build_pickup(conn, detail, data_dir)
     if data is None:
         _fail(f"{code} chưa có email nhóm shipper gửi đến. Chọn Nhóm đúng trên web rồi chạy lại.")
     return data
+
+
+def _build_pickup(
+    conn: psycopg.Connection[DictRow], detail: ShipmentDetail, data_dir: Path
+) -> PickupInput | None:
+    return build_pickup_input(
+        detail,
+        gold=GoldRepository(conn).get_labels(detail.code),
+        ai=AiGroupRepository(conn).get_for_shipment(detail.code),
+        directory=load_party_directory(),
+        signatures=_stored_signatures(conn),
+        candidates=PickupRepository(conn).attachments_for([e.id for e in detail.emails]),
+        load_bytes=lambda sha: attachment_path(data_dir, sha).read_bytes(),
+    )
 
 
 def _save_pickup(database: DatabaseConfig, code: str, info: PickupInfo, model: str) -> None:
@@ -1119,6 +1126,73 @@ def _save_pickup(database: DatabaseConfig, code: str, info: PickupInfo, model: s
             prompt_version=PICKUP_PROMPT_VERSION,
             guide_version=guide_version(),
         )
+
+
+@pickup_app.command("run")
+def pickup_run(
+    loop: Annotated[bool, typer.Option("--loop", help="Chờ yêu cầu mới, hỏi mỗi 5 giây.")] = False,
+    model: Annotated[str, typer.Option("--model", help="Model gọi qua Claude.")] = PICKUP_MODEL,
+) -> None:
+    """Xử lý các yêu cầu trích xuất bấm từ web (service `extract`).
+
+    Gửi email (và PDF khi thiếu thông tin) cho Claude; chỉ log mã shipment và loại lỗi.
+    """
+    with _friendly_errors():
+        if not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+            _fail("Thiếu CLAUDE_CODE_OAUTH_TOKEN trong .env, không gọi được Claude.")
+        database = DatabaseConfig.from_env()
+        data_dir = SyncConfig.from_env().data_dir
+        with make_dict_connection(database.database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+        if not loop:
+            _process_pickup_requests(database, data_dir, model)
+            return
+    while True:
+        try:
+            _process_pickup_requests(database, data_dir, model)
+        except Exception as exc:  # noqa: BLE001 - loop phải sống qua lỗi tạm thời
+            logger.error("Lượt xử lý yêu cầu pickup thất bại: %s", type(exc).__name__)
+        time.sleep(_PICKUP_POLL_SECONDS)
+
+
+def _process_pickup_requests(database: DatabaseConfig, data_dir: Path, model: str) -> None:
+    """Làm lần lượt cho đến khi hết yêu cầu đang chờ."""
+    while True:
+        with make_dict_connection(database.database_url) as conn:
+            code = PickupRepository(conn).claim_next()
+        if code is None:
+            return
+        try:
+            error = _run_pickup_request(database, data_dir, code, model)
+        except Exception as exc:  # noqa: BLE001 - một shipment lỗi không được chặn shipment khác
+            # Không chép thông điệp: có thể chứa nội dung email.
+            error = f"Không trích xuất được {code}: {type(exc).__name__}"
+        with make_dict_connection(database.database_url) as conn:
+            if error is None:
+                PickupRepository(conn).finish(code)
+            else:
+                PickupRepository(conn).fail(code, error)
+        logger.info("Pickup %s: %s", code, "xong" if error is None else "lỗi")
+
+
+def _run_pickup_request(
+    database: DatabaseConfig, data_dir: Path, code: str, model: str
+) -> str | None:
+    """Trích xuất và lưu một shipment; trả thông báo lỗi để hiện trên web, `None` nếu xong."""
+    with make_dict_connection(database.database_url) as conn:
+        detail = ShipmentRepository(conn).get_shipment_detail(code)
+        if detail is None:
+            return f"Không có shipment {code}."
+        data = _build_pickup(conn, detail, data_dir)
+    if data is None:
+        return "Chưa có email nhóm shipper gửi đến."
+    try:
+        info = asyncio.run(extract_pickup(data, model))
+    except RuntimeError as exc:  # thông báo của `extract_pickup` chỉ có mã và loại lỗi
+        return str(exc)
+    _save_pickup(database, data.code, info, model)
+    return None
 
 
 @app.command("web")

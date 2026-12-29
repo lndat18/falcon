@@ -72,12 +72,13 @@ Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature
 - Nhóm AI trên web (`agent/classification/ai_groups_spec.md`): service `classify` cứ 5 phút gọi Haiku + v002 cho email code để `unknown`/`conflict` (14 ngày gần nhất, chưa có nhãn, không thuộc shipment giữ riêng), lưu bảng `email_ai_groups`. Web: AI chắc (`high`) thì email vào thẳng nhóm, dấu `AI`; `medium`/`uncertain` ở lại Unknown/Conflict với gợi ý `AI? <nhóm>`, chờ user chọn "Nhóm đúng". Cần `CLAUDE_CODE_OAUTH_TOKEN` trong `.env`. `falcon classify run --rubric vNNN [--days] [--limit] [--loop]` chạy tay; `falcon classify report` so với nhãn, nếu `high` đúng dưới 95% thì xem lại việc vào thẳng nhóm.
 - Số đo trên giữ riêng (3 shipment, 68 email): code đúng 46/46 email gán được (phủ 67,6%); Haiku + v001 đúng 64/66 = 97,0% (phủ 97,1%), đạt ngưỡng 95%; code trước rồi Haiku cho `unknown`/`conflict` đúng 68/68. v002 chạy cùng bộ: đúng 64/67, v001 chạy lại 65/67; lặp 3 lần trên shipment có lỗi thì ngang nhau (55/62 và 55/63). Lỗi còn lại đều là `warehouse` bị gán `trucker`. Bộ đo còn nhỏ, nên thêm shipment giữ riêng mới trước khi đổi rubric hay bảng tra.
 - Sau khi đổi cách làm sạch email (cùng ngày, cùng dữ liệu, Haiku + v002): bản mới và bản cũ đều đúng 64/67 trên giữ riêng, cùng 3 email sai.
-- Trích xuất pickup (bước 7, phần 1; `agent/extraction/pickup_extraction_spec.md`): `falcon pickup extract CODE` đọc email nhóm `shipper` (nhãn người duyệt, rồi code, rồi AI `high`) bằng Opus, lấy kiện hàng và địa chỉ lấy hàng, mỗi giá trị kèm `#n` và câu nguyên văn (code đối chiếu). Thiếu trường bắt buộc mới đọc PDF của email đến (tối đa 5 file), PDF chỉ điền chỗ trống, lệch thì báo. Cách đọc chứng từ: `agent/extraction/pickup_documents.md` (user sửa). Kết quả lưu bảng `pickup_extractions`. Chưa đo độ đúng (chưa có nhãn).
+- Trích xuất pickup (bước 7, phần 1; `agent/extraction/pickup_extraction_spec.md`): `falcon pickup extract CODE` đọc email nhóm `shipper` (nhãn người duyệt, rồi code, rồi AI `high`) bằng Opus, lấy kiện hàng và địa chỉ lấy hàng, mỗi giá trị kèm `#n` và câu nguyên văn (code đối chiếu). Thứ tự nguồn: thân thư, rồi PDF của email đến (chỉ khi thiếu trường bắt buộc, tối đa 5 file), rồi chữ ký (chỉ địa chỉ và liên hệ, đánh dấu để user xác nhận), còn thiếu thì hỏi user; nguồn sau chỉ điền chỗ trống. Cách đọc chứng từ: `agent/extraction/pickup_documents.md` (user sửa). Kết quả lưu bảng `pickup_extractions`. Chưa đo độ đúng (chưa có nhãn).
+- Pickup trên web (spec mục 6): nút "Pickup" trên trang shipment mở khung kết quả, mỗi giá trị kèm link `#n`; nút "Trích xuất" ghi yêu cầu vào `pickup_requests`, service `extract` (`falcon pickup run --loop`) gọi Opus, khung tự cập nhật. Chưa sửa/xác nhận được trên web.
 
 **Đang làm và việc kế tiếp** (số bước theo bảng "Mục tiêu dự án")
 
 - Bước 2, việc tiếp: email người ngoài gửi mà có từ hai nhóm bên ngoài thì dùng email trước (tối đa 3) để chọn giữa các nhóm đó. Đã đo thử, chưa có spec; lấy thẳng nhóm của email trước thì sai nhiều hơn.
-- Bước 7, việc tiếp (PR 2 theo spec): khung "Thông tin pickup" trên trang shipment để sửa và xác nhận, service `extract`, `falcon pickup eval`.
+- Bước 7, việc tiếp (PR 3 theo spec): sửa và xác nhận thông tin pickup trên web (bảng `pickup_confirmed`), `falcon pickup eval`; có nhãn xác nhận thì Opus đúc kết hướng dẫn cho Haiku.
 - Bước 3: chưa có spec (sẽ thay phần ghi file của `parties_edit.py` bằng bản ghi vào PostgreSQL).
 
 Chưa làm: phần còn lại của bước 7 (ngoài pickup: booking airline, AWB, consignee...), bước 8–9.
@@ -97,12 +98,12 @@ Mỗi đầu việc một package. Chi tiết và chiều phụ thuộc: `src/fa
 
 ```
 src/falcon/
-  cli.py              # falcon db | mail | sync | threads | digests | parties eval|input|llm-eval | classify run|report | clean signatures | rubric distill|check|domains | pickup extract | web
+  cli.py              # falcon db | mail | sync | threads | digests | parties eval|input|llm-eval | classify run|report | clean signatures | rubric distill|check|domains | pickup extract|run | web
   backend/
     config.py         # đọc .env, config/sync.toml
     storage/          # PostgreSQL, migration, file đính kèm
     ingestion/        # IMAP -> DB, mọi mail kể cả chưa có mã; header thread + backfill
-    shipments/        # truy vấn đọc; parties.py (bảng tra nhóm), parties_edit.py (thêm/xóa mục bảng tra), threads.py (ghép chuỗi reply), gold.py + evaluation.py (nhãn chuẩn, đo), ai_groups.py (đọc/ghi nhóm AI), pickup.py (thông tin pickup)
+    shipments/        # truy vấn đọc; parties.py (bảng tra nhóm), parties_edit.py (thêm/xóa mục bảng tra), threads.py (ghép chuỗi reply), gold.py + evaluation.py (nhãn chuẩn, đo), ai_groups.py (đọc/ghi nhóm AI), pickup.py (thông tin pickup và yêu cầu trích xuất)
   frontend/           # web UI xem mail, tab theo nhóm (mỗi email một nhóm, xếp theo ngày)
   agent/
     cleaning/         # làm sạch thân email, chữ ký, mẫu thư cố định (dùng chung)

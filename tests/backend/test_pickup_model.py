@@ -76,6 +76,7 @@ def test_sourced_defaults() -> None:
     """Mục 5.1."""
     value = Sourced(value="x")
     assert (value.email_id, value.filename, value.quote, value.verified) == (None, None, "", False)
+    assert value.from_signature is False
 
 
 def test_missing_required_empty_info_lists_all_in_order() -> None:

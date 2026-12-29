@@ -1,0 +1,50 @@
+{# Mảnh của khung "Thông tin pickup" (pickup_extraction_spec.md mục 6.4). Dữ liệu từ email: chỉ in qua autoescape. #}
+{% macro row(f) %}
+<dt>{{ f.label }}:</dt>
+<dd>
+  {%- if f.value is none %}—
+  {%- else %}{{ f.value }}
+    {% if f.filename is not none %}<span class="muted">{{ f.filename }} (từ chứng từ)</span>
+    {%- elif f.number is not none %}<a href="#email-{{ f.email_id }}">#{{ f.number }}</a>{% if not f.verified %} <span class="muted">chưa đối chiếu</span>{% endif %}{% if f.from_signature %} <span class="muted">từ chữ ký, cần bạn xác nhận</span>{% endif %}
+    {%- else %}<span class="muted">không rõ nguồn</span>{% endif %}
+  {%- endif %}</dd>
+{% endmacro %}
+{% macro items(title, values) %}
+{% if values %}
+<h3>{{ title }}</h3>
+<ul>{% for value in values %}<li>{{ value }}</li>{% endfor %}</ul>
+{% endif %}
+{% endmacro %}
+<div class="pickup-body" data-status="{{ pickup.status }}">
+  <h2>Thông tin pickup</h2>
+  <form method="post" action="/shipments/{{ shipment.code | urlencode }}/pickup">
+    <button type="submit" id="pickup-run"{% if pickup.status in ("pending", "running") %} disabled{% endif %}>{{ "Trích xuất lại" if pickup.has_result else "Trích xuất" }}</button>
+  </form>
+  <p role="status">
+    {%- if pickup.status == "pending" %}Đang chờ service extract…
+    {%- elif pickup.status == "running" %}Đang trích xuất…
+    {%- elif pickup.status == "failed" %}Lỗi: {{ pickup.error }}
+    {%- elif not pickup.has_result %}Chưa trích xuất.
+    {%- endif %}</p>
+  {% if pickup.has_result %}
+  {{ items("Cần bạn bổ sung", pickup.missing) }}
+  {{ items("Mâu thuẫn", pickup.conflicts) }}
+  {% for package in pickup.packages %}
+  <h3>Nhóm kiện {{ loop.index }}</h3>
+  <dl>{% for f in package %}{{ row(f) }}{% endfor %}</dl>
+  {% endfor %}
+  <h3>Tổng cân</h3>
+  <dl>
+    <dt>Tổng:</dt><dd>{{ pickup.total_weight if pickup.total_weight is not none else "—" }}</dd>
+    {% if pickup.stated_weight %}{{ row(pickup.stated_weight) }}{% endif %}
+  </dl>
+  <h3>Địa chỉ lấy hàng</h3>
+  <dl>{% for f in pickup.address %}{{ row(f) }}{% endfor %}</dl>
+  {% if pickup.others %}
+  <h3>Liên hệ và ghi chú</h3>
+  <dl>{% for f in pickup.others %}{{ row(f) }}{% endfor %}</dl>
+  {% endif %}
+  {{ items("File bỏ qua", pickup.skipped_files) }}
+  <p class="muted">Trích bằng {{ pickup.model }} lúc {{ pickup.extracted_at | full_datetime }}. Kiểm lại trước khi dùng để book.</p>
+  {% endif %}
+</div>

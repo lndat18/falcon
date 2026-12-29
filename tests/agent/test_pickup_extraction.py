@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from falcon.agent.cleaning.signature_llm import pending_blocks
 from falcon.agent.extraction import pickup as pickup_module
 from falcon.agent.extraction.pickup import (
     Document,
@@ -25,7 +26,12 @@ from falcon.agent.extraction.pickup import (
     shipper_numbers,
 )
 from falcon.backend.shipments.ai_groups import AiGroup
-from falcon.backend.shipments.models import AttachmentInfo, EmailView, ShipmentDetail
+from falcon.backend.shipments.models import (
+    AttachmentInfo,
+    EmailView,
+    ShipmentDetail,
+    SignatureFields,
+)
 from falcon.backend.shipments.parties import Channel, PartyDirectory
 from falcon.backend.shipments.pickup import (
     DocumentCandidate,
@@ -656,13 +662,14 @@ def _build(
     candidates: list[DocumentCandidate] | None = None,
     gold: dict[int, Channel] | None = None,
     ai: dict[int, AiGroup] | None = None,
+    signatures: dict[str, SignatureFields] | None = None,
 ) -> PickupInput | None:
     return build_pickup_input(
         ShipmentDetail(code="AE-10001", emails=emails),
         gold=gold or {},
         ai=ai or {},
         directory=DIRECTORY,
-        signatures={},
+        signatures=signatures or {},
         candidates=candidates or [],
         load_bytes=lambda sha: f"bytes:{sha}".encode(),
     )
@@ -830,3 +837,301 @@ def test_extract_first_pass_ignores_file() -> None:
     info = _extract(_data(), FakeCall(reply))
     assert info.city is not None
     assert (info.city.filename, info.city.email_id, info.city.verified) == (None, 41, True)
+
+
+# --- mục 4.5, 5.2: chữ ký ---
+
+_ADDRESS = ("street", "city", "state", "zip_code")
+_SIGNATURE_FILLS = ("company", *_ADDRESS, "contact_name", "phone", "email")
+
+
+def _sig(value: str) -> Sourced:
+    return Sourced(value=value, email_id=12, quote=value, verified=True)
+
+
+def _office() -> PickupInfo:
+    """Mọi trường chữ ký được phép điền."""
+    values = [
+        "Zeta Widgets",
+        "9 Office Way",
+        "Sampletown",
+        "CA",
+        "90001",
+        "Pat Sample",
+        "555-010-2233",
+        "pat@acme-widgets.example",
+    ]
+    return PickupInfo(
+        **{name: _sig(value) for name, value in zip(_SIGNATURE_FILLS, values, strict=True)}
+    )
+
+
+def test_merge_signature_fills_empty_fields_and_marks_them() -> None:
+    """Mục 5.2 `merge_signature`: trường trống lấy của chữ ký, `from_signature=True`."""
+    signature = _office()
+    merged = pickup_module.merge_signature(PickupInfo(), signature)
+    for name in _SIGNATURE_FILLS:
+        value = getattr(merged, name)
+        assert value is not None, name
+        assert value.from_signature is True
+        assert value.value == getattr(signature, name).value
+        assert (value.email_id, value.verified) == (12, True)
+    assert merged.conflicts == []
+
+
+def test_merge_signature_keeps_existing_values() -> None:
+    """Mục 5.2: trường đã có thì giữ; công ty, liên hệ khác nhau không tính là conflict."""
+    known = PickupInfo(
+        company=_v("Acme Widgets"),
+        contact_name=_v("Lee Example"),
+        phone=_v("555-000-1111"),
+        email=_v("lee@acme-widgets.example"),
+    )
+    merged = pickup_module.merge_signature(known, _office())
+    for name in ("company", "contact_name", "phone", "email"):
+        assert getattr(merged, name) == getattr(known, name)
+    assert merged.street is not None
+    assert merged.street.from_signature is True
+    assert merged.conflicts == []
+
+
+def test_merge_signature_ignores_other_fields() -> None:
+    """Mục 4.5, 5.2: không bao giờ điền kiện hàng, tổng cân hay trường khác."""
+    others = ["total_weight", "ready_date", "pickup_hours", "reference", "commodity"]
+    others += ["hazmat", "stackable", "transport_note"]
+    signature = PickupInfo(
+        packages=[PackageLine(quantity=_sig("2"), length=_sig("48"))],
+        total_weight_unit="kg",
+        **{name: _sig("7") for name in others},
+    )
+    merged = pickup_module.merge_signature(PickupInfo(), signature)
+    assert merged.packages == []
+    assert merged.total_weight_unit is None
+    assert all(getattr(merged, name) is None for name in others)
+    assert merged.conflicts == []
+    known = PickupInfo(packages=[PackageLine(quantity=_v("5"))])
+    assert pickup_module.merge_signature(known, signature).packages == known.packages
+
+
+@pytest.mark.parametrize("part", _ADDRESS)
+def test_merge_signature_different_address_takes_no_address(part: str) -> None:
+    """Mục 5.2: một phần địa chỉ khác thì không lấy phần nào (kể cả `company`), một conflict."""
+    body_value = {"street": "120 Sample Harbor Rd", "city": "Testville"}
+    body_value |= {"state": "TX", "zip_code": "75999"}
+    known = PickupInfo(**{part: _v(body_value[part])})
+    merged = pickup_module.merge_signature(known, _office())
+    assert getattr(merged, part) == getattr(known, part)
+    assert all(getattr(merged, name) is None for name in ("company", *_ADDRESS) if name != part)
+    assert len(merged.conflicts) == 1
+    assert merged.conflicts[0].startswith("address")
+    for name in ("contact_name", "phone", "email"):
+        assert getattr(merged, name) is not None
+
+
+def test_merge_signature_equivalent_address_is_not_a_conflict() -> None:
+    """Mục 5.2: chuẩn hóa như `merge_documents` (khoảng trắng, hoa thường)."""
+    known = PickupInfo(street=_v("9 OFFICE  way"), city=_v("sampletown"))
+    merged = pickup_module.merge_signature(known, _office())
+    assert (merged.street, merged.city) == (known.street, known.city)
+    assert merged.zip_code is not None
+    assert merged.zip_code.from_signature is True
+    assert merged.company is not None
+    assert merged.conflicts == []
+
+
+def test_merge_signature_concatenates_conflicts() -> None:
+    """Mục 5.2."""
+    merged = pickup_module.merge_signature(PickupInfo(conflicts=["a"]), PickupInfo(conflicts=["b"]))
+    assert merged.conflicts == ["a", "b"]
+
+
+SIGNATURE_TEXT = "Pat Sample\nZeta Widgets\n9 Office Way, Sampletown CA 90001\nTel: 555-010-2233"
+SIGNATURE_PROMPT = f'<signature n="3">{SIGNATURE_TEXT}</signature>'
+CONTACT = "Pat Sample 555-010-2233"
+
+
+def _signed(documents: list[Document] | None = None, body: str = EMAIL_TEXT) -> PickupInput:
+    return PickupInput(
+        code="AE-10001",
+        prompt=f'<email n="3">{body}</email>',
+        email_texts={3: body},
+        email_ids={3: 41},
+        signature_prompt=SIGNATURE_PROMPT,
+        signature_texts={3: SIGNATURE_TEXT},
+        documents=documents or [],
+    )
+
+
+def _signature_reply() -> dict[str, object]:
+    return {
+        "company": _r("Zeta Widgets"),
+        "street": _r("9 Office Way"),
+        "city": _r("Sampletown"),
+        "state": _r("CA"),
+        "zip_code": _r("90001"),
+        "contact_name": _r("Pat Sample"),
+        "phone": _r("555-010-2233"),
+    }
+
+
+def _with_contact(*without: str) -> dict[str, object]:
+    reply = _full_reply()
+    reply["contact_name"] = _r("Pat Sample")
+    reply["phone"] = _r("555-010-2233")
+    return {k: v for k, v in reply.items() if k not in without}
+
+
+@pytest.mark.parametrize("field", [*_ADDRESS, "contact_name", "phone"])
+def test_extract_reads_signature_when_address_or_contact_missing(field: str) -> None:
+    """Mục 4.5, 5.2: lượt 3 gửi đúng `signature_prompt`, không gửi file."""
+    call = FakeCall(_with_contact(field), {})
+    _extract(_signed(body=f"{EMAIL_TEXT} {CONTACT}"), call, model="opus-x")
+    assert len(call.calls) == 2
+    _, prompt, documents, model = call.calls[1]
+    assert (prompt, documents, model) == (SIGNATURE_PROMPT, [], "opus-x")
+
+
+def test_extract_first_pass_does_not_see_signatures() -> None:
+    """Mục 4: lượt 1 đọc thân thư, không có chữ ký."""
+    call = FakeCall(_full_reply(), {})
+    _extract(_signed(), call)
+    assert SIGNATURE_TEXT not in call.calls[0][1]
+    assert call.calls[1][1] == SIGNATURE_PROMPT
+
+
+def test_extract_skips_signature_when_address_and_contact_known() -> None:
+    """Mục 4.5: chỉ thiếu `company`, `email` hay kiện hàng thì không đọc chữ ký."""
+    reply = _with_contact("packages")
+    call = FakeCall(reply)
+    info = _extract(_signed(body=f"{EMAIL_TEXT} {CONTACT}"), call)
+    assert len(call.calls) == 1
+    assert info.company is None
+
+
+def test_extract_without_signature_has_no_third_call() -> None:
+    """Mục 5.2: `signature_prompt` rỗng thì không có lượt 3."""
+    call = FakeCall(_without("zip_code"))
+    _extract(_data(), call)
+    assert len(call.calls) == 1
+
+
+def test_extract_signature_fills_gaps_only() -> None:
+    """Mục 4.5, 5.2: quote đối chiếu theo chữ ký; giá trị được đánh dấu `from_signature`."""
+    reply = _signature_reply()
+    reply["packages"] = [{"quantity": _r("9")}]
+    info = _extract(_signed(), FakeCall({"packages": _full_reply()["packages"]}, reply))
+    for name in ("company", *_ADDRESS, "contact_name", "phone"):
+        value = getattr(info, name)
+        assert value is not None, name
+        assert (value.from_signature, value.verified, value.email_id) == (True, True, 41)
+    assert info.packages[0].quantity is not None
+    assert info.packages[0].quantity.value == "2"
+    assert info.packages[0].quantity.from_signature is False
+    assert info.missing == []
+
+
+def test_extract_signature_quote_checked_against_signature_only() -> None:
+    """Mục 5.2: `check_values` theo `signature_texts`, không theo thân thư."""
+    info = _extract(_signed(), FakeCall({}, {"city": _r("Testville")}))
+    assert info.city is not None
+    assert (info.city.from_signature, info.city.verified) == (True, False)
+
+
+def test_extract_signature_values_are_format_checked() -> None:
+    """Mục 5.2: lượt 3 cũng qua `check_values`."""
+    info = _extract(_signed(), FakeCall(_without("zip_code"), {"zip_code": _r("90")}))
+    assert info.zip_code is None
+    assert info.missing == ["zip_code"]
+    assert any(line.startswith("zip_code:") for line in info.conflicts)
+
+
+def test_extract_order_is_body_then_documents_then_signature() -> None:
+    """Mục 4: nguồn sau chỉ điền chỗ nguồn trước để trống."""
+    call = FakeCall(
+        _without("zip_code"),
+        {"zip_code": _rf("75999")},
+        {"zip_code": _r("90001"), "city": _r("Sampletown"), "phone": _r("555-010-2233")},
+    )
+    info = _extract(_signed([DOC]), call)
+    assert [documents for _, _, documents, _ in call.calls] == [[], [DOC], []]
+    assert call.calls[2][1] == SIGNATURE_PROMPT
+    assert info.zip_code is not None
+    assert (info.zip_code.value, info.zip_code.from_signature) == ("75999", False)
+    assert info.city is not None
+    assert info.city.value == "Testville"
+    assert info.phone is not None
+    assert info.phone.from_signature is True
+    assert any(line.startswith("address") for line in info.conflicts)
+
+
+def test_extract_signature_runs_after_document_failure() -> None:
+    """Mục 5.2: lượt 2 lỗi vẫn xét lượt 3."""
+    call = FakeCall(_without("zip_code"), RuntimeError("boom"), {"phone": _r("555-010-2233")})
+    info = _extract(_signed([DOC]), call)
+    assert len(call.calls) == 3
+    assert info.phone is not None
+    assert any(line.startswith("documents:") for line in info.conflicts)
+
+
+def test_extract_signature_failure_keeps_previous_result() -> None:
+    """Mục 5.2: lượt 3 lỗi thì giữ kết quả trước, thêm conflict `signature: ...`."""
+    call = FakeCall(_without("zip_code"), RuntimeError(f"failed on {SIGNATURE_TEXT}"))
+    info = _extract(_signed(), call)
+    assert info.city is not None
+    assert info.city.value == "Testville"
+    assert info.missing == ["zip_code"]
+    assert any(line.startswith("signature:") for line in info.conflicts)
+    assert all("Office Way" not in line for line in info.conflicts)
+
+
+def _signature_block(marker: str) -> str:
+    return f"Regards,\nPat\n{marker} Freight LLC\n9 {marker} Office Way\nTel: 555-010-2233"
+
+
+def _signed_emails() -> list[EmailView]:
+    return [
+        _email(1, 1, body=f"BODY-ONE 2 pallets\n\n{_signature_block('Zeta')}"),
+        _email(2, 2, sender=OPS, to=SHIPPER, body=f"BODY-TWO ok\n\n{_signature_block('Omega')}"),
+        _email(3, 3, body="BODY-THREE 500 lbs"),
+    ]
+
+
+def _extracted(emails: list[EmailView]) -> dict[str, SignatureFields]:
+    found = {}
+    for key, block in pending_blocks(emails, set()):
+        marker = "Zeta" if "Zeta" in block else "Omega"
+        found[key] = SignatureFields(
+            company=f"{marker} Freight LLC", address=f"9 {marker} Office Way"
+        )
+    assert len(found) == 2
+    return found
+
+
+def test_build_input_separates_inbound_signatures() -> None:
+    """Mục 4.5, 5.2: chữ ký không nằm trong `prompt`; chỉ lấy của email shipper đến."""
+    emails = _signed_emails()
+    data = _build(emails, signatures=_extracted(emails))
+    assert data is not None
+    for body in ("BODY-ONE", "BODY-TWO", "BODY-THREE"):
+        assert body in data.prompt
+    for text in (data.prompt, *data.email_texts.values()):
+        assert "Office Way" not in text
+        assert "Freight LLC" not in text
+    assert list(data.signature_texts) == [1]
+    assert "Zeta Freight LLC" in data.signature_texts[1]
+    assert "9 Zeta Office Way" in data.signature_texts[1]
+    block = '<signature n="1">'
+    assert data.signature_prompt.count("<signature ") == 1
+    assert block in data.signature_prompt
+    assert "</signature>" in data.signature_prompt
+    assert "9 Zeta Office Way" in data.signature_prompt
+    assert "Omega" not in data.signature_prompt
+    assert "BODY-" not in data.signature_prompt
+
+
+def test_build_input_unextracted_signature_stays_in_body() -> None:
+    """Mục 4.5: chữ ký chưa rút được thì vẫn nằm trong lượt 1."""
+    data = _build(_signed_emails())
+    assert data is not None
+    assert "9 Zeta Office Way" in data.email_texts[1]
+    assert (data.signature_prompt, data.signature_texts) == ("", {})

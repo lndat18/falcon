@@ -4,7 +4,7 @@ Package `agent` gọi model và ghi kết quả; module này không gọi model.
 """
 
 from collections.abc import Collection
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Literal
 
 from psycopg import Connection
@@ -44,6 +44,7 @@ class Sourced(BaseModel):
     filename: str | None = None
     quote: str = ""
     verified: bool = False
+    from_signature: bool = False
 
 
 class PackageLine(BaseModel):
@@ -170,8 +171,17 @@ class PickupRecord(BaseModel):
     created_at: datetime
 
 
+class PickupRequest(BaseModel):
+    """Yêu cầu trích xuất đang chờ, đang chạy hoặc đã lỗi của một shipment."""
+
+    code: str
+    status: Literal["pending", "running", "failed"]
+    error: str = ""
+    requested_at: datetime
+
+
 class PickupRepository:
-    """Đọc và ghi bảng `pickup_extractions` (SQL thuần)."""
+    """Đọc và ghi bảng `pickup_extractions`, `pickup_requests` (SQL thuần)."""
 
     def __init__(self, conn: Connection[DictRow]) -> None:
         """Khởi tạo với kết nối trả hàng dạng dict."""
@@ -192,11 +202,7 @@ class PickupRepository:
             LookupError: Không có shipment này.
 
         """
-        row = self._conn.execute(
-            "SELECT id FROM shipments WHERE code = %s", (code.upper(),)
-        ).fetchone()
-        if row is None:
-            raise LookupError(f"Không có shipment {code.upper()}")
+        shipment_id = self._shipment_id(code)
         self._conn.execute(
             "INSERT INTO pickup_extractions "
             "(shipment_id, info, model, prompt_version, guide_version) "
@@ -204,7 +210,13 @@ class PickupRepository:
             "info = EXCLUDED.info, model = EXCLUDED.model, "
             "prompt_version = EXCLUDED.prompt_version, "
             "guide_version = EXCLUDED.guide_version, created_at = now()",
-            (row["id"], Jsonb(info.model_dump(mode="json")), model, prompt_version, guide_version),
+            (
+                shipment_id,
+                Jsonb(info.model_dump(mode="json")),
+                model,
+                prompt_version,
+                guide_version,
+            ),
         )
 
     def get(self, code: str) -> PickupRecord | None:
@@ -226,3 +238,65 @@ class PickupRepository:
             (list(email_ids),),
         ).fetchall()
         return [DocumentCandidate.model_validate(row) for row in rows]
+
+    def request(self, code: str) -> None:
+        """Tạo yêu cầu `pending`; đang chờ hoặc đang chạy thì giữ nguyên.
+
+        Raises:
+            LookupError: Không có shipment này.
+
+        """
+        self._conn.execute(
+            "INSERT INTO pickup_requests (shipment_id, status) VALUES (%s, 'pending') "
+            "ON CONFLICT (shipment_id) DO UPDATE SET status = 'pending', error = '', "
+            "requested_at = now(), started_at = NULL "
+            "WHERE pickup_requests.status = 'failed'",
+            (self._shipment_id(code),),
+        )
+
+    def get_request(self, code: str) -> PickupRequest | None:
+        """Yêu cầu hiện có; `None` nếu không có."""
+        row = self._conn.execute(
+            "SELECT s.code, r.status, r.error, r.requested_at "
+            "FROM pickup_requests r JOIN shipments s ON s.id = r.shipment_id "
+            "WHERE s.code = %s",
+            (code.upper(),),
+        ).fetchone()
+        return None if row is None else PickupRequest.model_validate(row)
+
+    def claim_next(self, stale_after: timedelta = timedelta(minutes=10)) -> str | None:
+        """Nhận yêu cầu cũ nhất đang chờ (hoặc chạy dở quá `stale_after`); trả mã shipment."""
+        row = self._conn.execute(
+            "UPDATE pickup_requests r SET status = 'running', started_at = now() "
+            "FROM shipments s WHERE s.id = r.shipment_id AND r.shipment_id = ("
+            "SELECT shipment_id FROM pickup_requests "
+            "WHERE status = 'pending' OR (status = 'running' AND started_at < now() - %s) "
+            "ORDER BY requested_at LIMIT 1 FOR UPDATE SKIP LOCKED) "
+            "RETURNING s.code",
+            (stale_after,),
+        ).fetchone()
+        return None if row is None else str(row["code"])
+
+    def finish(self, code: str) -> None:
+        """Xóa yêu cầu đã làm xong."""
+        self._conn.execute(
+            "DELETE FROM pickup_requests r USING shipments s "
+            "WHERE s.id = r.shipment_id AND s.code = %s",
+            (code.upper(),),
+        )
+
+    def fail(self, code: str, error: str) -> None:
+        """Ghi yêu cầu là lỗi; kết quả cũ đã lưu giữ nguyên."""
+        self._conn.execute(
+            "UPDATE pickup_requests r SET status = 'failed', error = %s FROM shipments s "
+            "WHERE s.id = r.shipment_id AND s.code = %s",
+            (error, code.upper()),
+        )
+
+    def _shipment_id(self, code: str) -> int:
+        row = self._conn.execute(
+            "SELECT id FROM shipments WHERE code = %s", (code.upper(),)
+        ).fetchone()
+        if row is None:
+            raise LookupError(f"Không có shipment {code.upper()}")
+        return int(row["id"])
