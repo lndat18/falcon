@@ -16,10 +16,11 @@ MIN_SIGNATURE_REPEATS = 3
 
 _HEADER_LOOKAHEAD = 5
 
-_FROM_HEADER = re.compile(r"^\s*(?:From|发件人|De)\s*:", re.IGNORECASE)
-_HEADER_FIELD = re.compile(r"^\s*(?:Sent|Date|To|Subject|发送时间|收件人)\s*:", re.IGNORECASE)
+_FROM_HEADER = re.compile(r"^\s*(?:From|发件人|De)\s*[:：]", re.IGNORECASE)
+_HEADER_FIELD = re.compile(r"^\s*(?:Sent|Date|To|Subject|发送时间|收件人)\s*[:：]", re.IGNORECASE)
 _ANY_HEADER = re.compile(
-    r"^\s*(?:From|Sent|Date|To|Cc|Bcc|Subject|发件人|发送时间|收件人|抄送|主题)\s*:", re.IGNORECASE
+    r"^\s*(?:From|Sent|Date|To|Cc|Bcc|Subject|发件人|发送时间|收件人|抄送|主题)\s*[:：]",
+    re.IGNORECASE,
 )
 # Không neo cuối dòng: có webmail viết dính `From: ...` ngay sau dấu gạch.
 _ORIGINAL_MESSAGE = re.compile(r"^\s*-{2,}\s*Original Message\s*-{2,}", re.IGNORECASE)
@@ -37,6 +38,8 @@ _DISCLAIMER_START = re.compile(
     r"|^[*\s]*The information contained in this e-?mail\b"
     r"|^[*\s]*Any shipments destined to the following countries\b"
     r"|^\s*Member of\b.*\bNetworks?\b"
+    r"|^[*\s]*Warning\s*[:：]\s*The information contained in this message\b"
+    r"|^[*\s]*Notes\s*[:：]\s*all air shipments will be subject to search and inspect\b"
     r"|\bHas anyone from\b.{1,60}?\bimpressed you\b"
     r"|\bThis e-?mail\b.*\bconfidential"
     r"|CONFIDENTIALITY NOTICE"
