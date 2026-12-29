@@ -138,8 +138,13 @@ def _starts_quoted_block(lines: list[str], index: int) -> bool:
     if _WEBMAIL_SENDER.match(line):
         return any(_SEND_TIME.match(nxt) for nxt in following)
     if _ON_DATE_LINE.match(line):
-        # Gmail có thể xuống dòng giữa "On <ngày> <tên>" và "wrote:".
-        return bool(_WROTE_END.search(line)) or bool(following and _WROTE_END.search(following[0]))
+        # "On <ngày> <tên>" và "wrote:" có thể bị ngắt dòng.
+        if _WROTE_END.search(line) or (following and _WROTE_END.search(following[0])):
+            return True
+        # Ngắt xa hơn thì dòng "On" phải có ngày giờ, để không cắt nhầm câu văn.
+        if any(char.isdigit() for char in line):
+            filled = [nxt for nxt in lines[index + 1 :] if nxt.strip()]
+            return any(_WROTE_END.search(nxt) for nxt in filled[:2])
     return False
 
 

@@ -51,6 +51,10 @@ mẫu đang có giữ nguyên.
 Ở mọi header của thư trích dẫn (`From`/`发件人`, `Sent`/`发送时间`, `To`/`收件人`, `Cc`/`抄送`, `Subject`/`主题`...),
 dấu hai chấm kiểu Trung `：` (U+FF1A) được coi như `:`; `split_reply` và `is_header_line` đều nhận.
 
+Mở đầu `On ... wrote:` có thể bị ngắt thành nhiều dòng (`On <ngày>,` / `<tên> <địa chỉ>` / `wrote:`): nếu dòng
+`On ...` có chữ số (ngày giờ) thì `wrote:` được phép nằm ở một trong **hai dòng không trống** kế tiếp. Dòng `On ...`
+không có chữ số thì như cũ (cùng dòng hoặc dòng ngay sau).
+
 **4.3. Khuyến cáo.** Bỏ đoạn khuyến cáo đã biết (cảnh báo đổi tài khoản ngân hàng, điều khoản dịch vụ, thông báo
 bảo mật), thông báo nghỉ lễ của Baylink ("Our office will be closed ... in observance of ..."), khuyến cáo mua bảo hiểm
 ("We highly recommend you/your customer to purchase cargo insurance") và dòng kẻ toàn `*`, `-`, `=`.

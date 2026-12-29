@@ -422,3 +422,77 @@ def test_strip_disclaimers_keeps_intended_for_over_120_chars_apart_mục_4_3() -
         f"This email is sent {LONG_GAP}and the pass is intended only for him.\nCargo ships Friday."
     )
     assert strip_disclaimers(body) == body
+
+
+# --- cleaning_spec.md mục 4.2: "On ... wrote:" bị ngắt thành nhiều dòng ---
+
+
+@pytest.mark.parametrize(
+    "opening",
+    [
+        "On Mon, Dec 7, 2026 at 3:00 PM,\nAnn Lee <ann@zeta.example>\nwrote:",
+        "On Mon, Dec 7, 2026 at 3:00 PM,\nAnn Lee\n<ann@zeta.example> wrote:",
+        "On Mon, Dec 7, 2026 at 3:00 PM,\n\nAnn Lee <ann@zeta.example>\nwrote:",
+        "On Mon, Dec 7, 2026 at 3:00 PM,\nAnn Lee <ann@zeta.example>\n\nwrote:",
+        "On Mon, Dec 7, 2026 at 3:00 PM,\n\n\nAnn Lee <ann@zeta.example>\n  \n\nwrote:",
+        "On Mon, Dec 7, 2026 at 3:00 PM Ann Lee\n\n<ann@zeta.example> wrote:",
+    ],
+    ids=[
+        "three_lines",
+        "wrote_ends_second_line",
+        "blank_after_date",
+        "blank_before_wrote",
+        "many_blank_lines",
+        "two_parts_with_blank",
+    ],
+)
+def test_split_reply_cuts_on_wrote_split_over_lines_mục_4_2(opening: str) -> None:
+    new, quoted = split_reply(f"Weight 652 lbs\n\n{opening}\n\nold text")
+    assert new.strip() == "Weight 652 lbs"
+    assert quoted.startswith(opening.splitlines()[0])
+    assert "old text" in quoted
+
+
+@pytest.mark.parametrize("separator", ["\n", "\n\n"], ids=["no_blank", "blank_lines"])
+def test_split_reply_keeps_wrote_on_third_non_blank_line_mục_4_2(separator: str) -> None:
+    body = separator.join(
+        [
+            "On Dec 7 the cargo arrives.",
+            "Please book the truck.",
+            "Door 2 is open.",
+            "Here is what the driver wrote:",
+            "call me first",
+        ]
+    )
+    assert split_reply(body) == (body, "")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "On behalf of our team,\nAnn Lee\nwrote:\ncall me first",
+        "On behalf of our team,\n\nwrote:\ncall me first",
+        "On behalf of our team,\nplease see what the driver\n\nwrote:\ncall me first",
+    ],
+    ids=["second_line", "blank_then_wrote", "blank_second_line"],
+)
+def test_split_reply_keeps_split_wrote_when_on_line_has_no_digit_mục_4_2(body: str) -> None:
+    assert split_reply(body) == (body, "")
+
+
+def test_split_reply_digit_must_be_on_the_on_line_mục_4_2() -> None:
+    body = "On behalf of our team,\n3 pallets are ready\nthe driver wrote:\ncall me first"
+    assert split_reply(body) == (body, "")
+
+
+def test_split_reply_cuts_on_line_without_digit_wrote_next_line_mục_4_2() -> None:
+    new, quoted = split_reply(
+        "Weight 652 lbs\n\nOn Monday Ann Lee\n<ann@zeta.example> wrote:\nold text"
+    )
+    assert new.strip() == "Weight 652 lbs"
+    assert quoted.startswith("On Monday")
+
+
+def test_split_reply_keeps_dated_on_line_without_wrote_mục_4_2() -> None:
+    body = "On Dec 7 the cargo arrives.\n\nPlease book the truck.\n\nThanks"
+    assert split_reply(body) == (body, "")
