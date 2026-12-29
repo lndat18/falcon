@@ -203,9 +203,75 @@ không gọi model. `pickup run` và `pickup eval` thuộc PR 2.
 
 ## 6. Web
 
-Trang shipment có khung "Thông tin pickup": nút "Trích xuất", trạng thái đang chạy/lỗi; bảng kiện hàng và địa chỉ sửa
-được, cạnh mỗi giá trị là nguồn (`#n` hoặc tên file); đánh dấu trường thiếu, chưa đối chiếu, mâu thuẫn; nút "Xác nhận".
-Web chỉ ghi yêu cầu vào DB; service `extract` (`falcon pickup run --loop`, hỏi mỗi 5 giây) mới gọi model.
+Web chỉ ghi yêu cầu vào DB; service `extract` (`falcon pickup run --loop`, hỏi mỗi 5 giây) mới gọi model. PR 2 làm
+nút và phần hiển thị (6.1–6.4). Sửa giá trị và nút "Xác nhận" thuộc PR 3.
+
+### 6.1. Yêu cầu trích xuất (`backend/shipments/pickup.py`)
+
+Migration `015_pickup_requests.sql`: bảng `pickup_requests` (`shipment_id` PK → `shipments` ON DELETE CASCADE,
+`status text` thuộc `pending|running|failed`, `error text` mặc định rỗng, `requested_at timestamptz` mặc định
+`now()`, `started_at timestamptz` NULL). Mỗi shipment nhiều nhất một yêu cầu.
+
+```python
+class PickupRequest(BaseModel):
+    code: str
+    status: Literal["pending", "running", "failed"]
+    error: str = ""
+    requested_at: datetime
+
+class PickupRepository:   # thêm vào lớp ở 5.1
+    def request(self, code: str) -> None        # LookupError nếu không có shipment
+    def get_request(self, code: str) -> PickupRequest | None
+    def claim_next(self, stale_after: timedelta = timedelta(minutes=10)) -> str | None
+    def finish(self, code: str) -> None         # xóa yêu cầu
+    def fail(self, code: str, error: str) -> None
+```
+
+- Mã không phân biệt hoa thường.
+- `request`: chưa có hoặc đang `failed` thì thành `pending` (xóa `error`); đang `pending` hoặc `running` thì giữ nguyên.
+- `claim_next`: lấy yêu cầu `requested_at` cũ nhất đang `pending`, hoặc `running` mà `started_at` cũ hơn
+  `stale_after` (service tắt giữa chừng); đổi thành `running`, `started_at = now()`, trả mã. Không có thì `None`.
+  Hai tiến trình không lấy trùng một yêu cầu.
+
+### 6.2. CLI `falcon pickup run [--loop] [--model opus]`
+
+Thiếu `CLAUDE_CODE_OAUTH_TOKEN` hoặc thiếu bảng: báo và thoát mã 1. Không có `--loop` thì xử lý hết yêu cầu đang
+chờ rồi thoát mã 0; có `--loop` thì lặp, chờ 5 giây khi hết việc. Mỗi yêu cầu làm như `pickup extract`:
+
+- Xong: lưu kết quả, `finish`.
+- Không có email shipper chiều đến: `fail(code, "Chưa có email nhóm shipper gửi đến.")`, không gọi model.
+- Model lỗi (`RuntimeError` của `extract_pickup`): `fail` với thông báo đó.
+- Lỗi khác của riêng shipment đó: `fail` với tên loại lỗi (không chép thông điệp), làm tiếp yêu cầu sau.
+- Thất bại thì giữ kết quả cũ đã lưu.
+
+Docker Compose: service `extract` chạy `pickup run --loop`, cấu hình như `classify`.
+
+### 6.3. Route
+
+- `GET /shipments/{code}/pickup`: trả **mảnh HTML** của khung (không có `<html>`). 404 nếu không có shipment.
+- `POST /shipments/{code}/pickup`: gọi `request` rồi trả cùng mảnh đó. 404 nếu không có shipment.
+
+### 6.4. Giao diện
+
+Trang shipment: thanh đầu trang có nút `id="pickup-toggle"` chữ "Pickup". Khung nằm ở vùng đọc (thay chỗ email
+đang xem, mặc định ẩn), nội dung là mảnh ở 6.3 được render sẵn trong trang. Chọn một email (kể cả bấm `#n` trong
+khung) thì khung ẩn.
+
+Mảnh HTML:
+
+- Phần tử gốc `class="pickup-body"`, `data-status="idle|pending|running|failed"` (`idle`: không có yêu cầu).
+- Nút `id="pickup-run"`, chữ "Trích xuất" khi chưa có kết quả, "Trích xuất lại" khi đã có; `disabled` khi
+  `pending|running`.
+- `pending`: "Đang chờ service extract…"; `running`: "Đang trích xuất…"; `failed`: "Lỗi: <error>".
+- Đang `pending|running` thì trang hỏi lại mảnh mỗi 3 giây.
+- Chưa có kết quả và `idle`: "Chưa trích xuất.".
+- Có kết quả (kể cả khi đang chạy lại hoặc lỗi): các nhóm kiện (số lượng, bao bì, dài, rộng, cao, cân mỗi kiện kèm
+  đơn vị); tổng cân theo `total_weight_lb` (làm tròn số nguyên, ví dụ `524 lb`); địa chỉ, liên hệ và các trường còn
+  lại của `TEXT_FIELDS`; danh sách "Thiếu", "Mâu thuẫn", "File bỏ qua"; model và thời điểm trích xuất.
+- Trường địa chỉ và kiện hàng trống hiện "—"; trường phụ trống thì không hiện.
+- Nguồn cạnh mỗi giá trị: từ email thì link `<a href="#email-{email_id}">#n</a>` (`#n` như trên trang), kèm
+  "chưa đối chiếu" khi `verified` là `False`; từ file thì tên file kèm "từ chứng từ".
+- Giá trị, quote, tên file là dữ liệu từ email: luôn escape.
 
 ## 7. Đo
 
@@ -215,7 +281,8 @@ bịa. Nhãn sửa từ gợi ý của model nên có thể lạc quan; shipment
 ## 8. Chia PR
 
 1. `extraction_llm_pickup`: trích xuất, đọc PDF, lưu, CLI `pickup extract`. User xem thử kết quả.
-2. `extraction_llm_pickup_web`: khung trên web, xác nhận (bảng `pickup_confirmed`), yêu cầu từ web, service, eval.
+2. `extraction_llm_pickup_web`: khung trên web hiện kết quả, nút "Trích xuất", yêu cầu từ web, service `extract`.
+3. Sửa và xác nhận trên web (bảng `pickup_confirmed`), `pickup eval`.
 
 ## 9. Giả định
 
@@ -232,3 +299,4 @@ bịa. Nhãn sửa từ gợi ý của model nên có thể lạc quan; shipment
   đọc khi thiếu).
 - Spike 001 (2 file, haiku và opus): đọc được cả hai; 4–12 s, 3–9 nghìn token mỗi file. Chứng từ tự mâu thuẫn tên
   đường, và packing list ghi chiều cao khác số shipper báo sau cùng → email thắng chứng từ, lệch thì báo.
+- PR 2 cũ tách đôi: user muốn thấy kết quả và có nút bấm trên web trước; sửa, xác nhận và eval làm sau.
