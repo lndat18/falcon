@@ -235,12 +235,16 @@ def check_values(info: PickupInfo, texts: Mapping[int, str]) -> PickupInfo:
     update["packages"] = [x for x in lines if any(getattr(x, n) for n in _PACKAGE_FIELDS)]
     checked = info.model_copy(update=update)
 
-    computed, stated = package_weight_lb(checked), stated_weight_lb(checked)
-    if computed and stated and abs(computed - stated) > computed * _WEIGHT_TOLERANCE:
-        conflicts.append(
-            f"total_weight: tổng ghi {stated:.0f} lb, tính từ từng kiện {computed:.0f} lb"
-        )
-    return checked.model_copy(update={"conflicts": conflicts})
+    return checked.model_copy(update={"conflicts": _with_weight_check(checked, conflicts)})
+
+
+def _with_weight_check(info: PickupInfo, conflicts: list[str]) -> list[str]:
+    """Thêm conflict khi tổng cân ghi sẵn lệch quá ngưỡng so với tính từ từng kiện."""
+    computed, stated = package_weight_lb(info), stated_weight_lb(info)
+    if not computed or not stated or abs(computed - stated) <= computed * _WEIGHT_TOLERANCE:
+        return conflicts
+    note = f"total_weight: tổng ghi {stated:.0f} lb, tính từ từng kiện {computed:.0f} lb"
+    return conflicts if note in conflicts else [*conflicts, note]
 
 
 def _well_formed(name: str, value: str) -> bool:
@@ -270,19 +274,19 @@ def _merge_group(
     unit: str | None,
     conflicts: list[str],
 ) -> dict[str, object]:
-    """Gộp các trường dùng chung một đơn vị; khác đơn vị thì không trộn số của hai nguồn."""
+    """Gộp các trường dùng chung một đơn vị; đơn vị lệch hoặc thiếu thì không trộn hai nguồn."""
     ours = getattr(body, unit) if unit else None
     theirs = getattr(documents, unit) if unit else None
-    clash = ours is not None and theirs is not None and ours != theirs
     had_values = any(getattr(body, name) is not None for name in names)
+    mixed = had_values and ours != theirs
     update: dict[str, object] = {}
     for name in names:
         mine, other = getattr(body, name), getattr(documents, name)
         if other is None:
             continue
-        if mine is None and not (clash and had_values):
+        if mine is None and not mixed:
             update[name] = other
-        elif mine is None or clash or not _same(mine.value, other.value):
+        elif mine is None or mixed or not _same(mine.value, other.value):
             conflicts.append(f"{name}: chứng từ ghi '{other.value}' {theirs or ''}".rstrip())
     if unit and not had_values and update:
         update[unit] = theirs
@@ -312,9 +316,9 @@ def merge_documents(body: PickupInfo, documents: PickupInfo) -> PickupInfo:
         update["packages"] = lines
     elif documents.packages:
         conflicts.append(f"packages: chứng từ có {len(documents.packages)} nhóm kiện")
-    update["conflicts"] = conflicts
     update["skipped_files"] = body.skipped_files + documents.skipped_files
-    return body.model_copy(update=update)
+    merged = body.model_copy(update=update)
+    return merged.model_copy(update={"conflicts": _with_weight_check(merged, conflicts)})
 
 
 def _to_info(raw: RawPickup, email_ids: Mapping[int, int], file: str | None) -> PickupInfo:
@@ -329,7 +333,6 @@ def _to_info(raw: RawPickup, email_ids: Mapping[int, int], file: str | None) -> 
         return Sourced(
             value=item.value.strip(),
             email_id=email_ids.get(number) if number is not None else None,
-            filename=item.file,
             quote=item.quote,
         )
 

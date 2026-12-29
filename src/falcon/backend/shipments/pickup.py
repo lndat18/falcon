@@ -133,7 +133,17 @@ def stated_weight_lb(info: PickupInfo) -> float | None:
 
 
 def total_weight_lb(info: PickupInfo) -> float | None:
-    """Tổng cân (pound): tính từ từng kiện, không đủ thì lấy tổng ghi sẵn."""
+    """Tổng cân (pound): tính từ từng kiện, không đủ thì lấy tổng ghi sẵn.
+
+    Tổng ghi trong email thắng số tính có dùng giá trị từ chứng từ.
+    """
+    from_file = any(
+        item is not None and item.filename is not None
+        for line in info.packages
+        for item in (line.quantity, line.weight_each)
+    )
+    if from_file and info.total_weight is not None and info.total_weight.filename is None:
+        return stated_weight_lb(info)
     computed = package_weight_lb(info)
     return computed if computed is not None else stated_weight_lb(info)
 
