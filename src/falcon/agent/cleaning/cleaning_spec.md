@@ -48,6 +48,8 @@ link), giữ chữ đứng trước. Link viết trần, không nằm trong `<..
 
 **4.2. Cắt thư cũ.** Dòng `-------- Original Message --------` có chữ dính liền phía sau (vd. `From: ...`) vẫn là điểm cắt. `split_reply` nhận thêm mẫu webmail: dòng `Sender:` mà trong 5 dòng sau có `Send Time:`. Các
 mẫu đang có giữ nguyên.
+Ở mọi header của thư trích dẫn (`From`/`发件人`, `Sent`/`发送时间`, `To`/`收件人`, `Cc`/`抄送`, `Subject`/`主题`...),
+dấu hai chấm kiểu Trung `：` (U+FF1A) được coi như `:`; `split_reply` và `is_header_line` đều nhận.
 
 **4.3. Khuyến cáo.** Bỏ đoạn khuyến cáo đã biết (cảnh báo đổi tài khoản ngân hàng, điều khoản dịch vụ, thông báo
 bảo mật), thông báo nghỉ lễ của Baylink ("Our office will be closed ... in observance of ..."), khuyến cáo mua bảo hiểm
@@ -57,6 +59,9 @@ Cũng bỏ: khuyến cáo mở đầu "The information contained in this email/e
 ...`). Lịch nghỉ lễ của bên ngoài được giữ (ảnh hưởng lịch lấy hàng).
 Cũng bỏ đoạn đuôi quảng cáo: "Any shipments destined to the following countries ..." và dòng "Member of ...
 Network ..." (hiệp hội logistics).
+Cũng bỏ hai đoạn chân thư của Baylink: khuyến cáo "Warning : The information contained in this message ..." (`:` hoặc
+`：`, có hoặc không có khoảng trắng trước) và dòng "*** Notes: all air shipments will be subject to search and
+inspect. ***". Chữ "warning" hay "notes" trong câu khác được giữ.
 
 **4.4. Tách khối chữ ký.**
 
