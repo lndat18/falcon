@@ -746,3 +746,87 @@ def test_build_input_documents_only_from_inbound_shipper_emails() -> None:
         Document(filename="in.pdf", data=b"bytes:sha-in.pdf"),
     ]
     assert data.skipped_files == ["notes.docx"]
+
+
+# --- mục 5.2: đơn vị khi gộp, kiểm lại tổng cân, `file` ở lượt 1 ---
+
+
+@pytest.mark.parametrize(
+    ("body_unit", "doc_unit"), [("in", "cm"), ("in", None), (None, "cm")], ids=str
+)
+def test_merge_dimension_unit_mismatch_fills_nothing(
+    body_unit: str | None, doc_unit: str | None
+) -> None:
+    """Mục 5.2 Đơn vị: `body` có kích thước, đơn vị khác (kể cả một bên `None`) thì không điền."""
+    body = PickupInfo.model_validate(
+        {"packages": [{"length": _v("48").model_dump(), "dimension_unit": body_unit}]}
+    )
+    docs = PickupInfo.model_validate(
+        {
+            "packages": [
+                {
+                    "width": _f("101").model_dump(),
+                    "height": _f("127").model_dump(),
+                    "dimension_unit": doc_unit,
+                }
+            ]
+        }
+    )
+    merged = merge_documents(body, docs)
+    assert merged.packages == body.packages
+    assert any(line.startswith(("width", "height")) for line in merged.conflicts)
+
+
+@pytest.mark.parametrize(("body_unit", "doc_unit"), [("lb", None), (None, "kg")], ids=str)
+def test_merge_weight_each_unit_one_side_none_is_conflict(
+    body_unit: str | None, doc_unit: str | None
+) -> None:
+    """Mục 5.2 Đơn vị: cùng số nhưng một bên không có đơn vị vẫn là mâu thuẫn."""
+    body = PickupInfo.model_validate(
+        {"packages": [{"weight_each": _v("500").model_dump(), "weight_unit": body_unit}]}
+    )
+    docs = PickupInfo.model_validate(
+        {"packages": [{"weight_each": _f("500").model_dump(), "weight_unit": doc_unit}]}
+    )
+    merged = merge_documents(body, docs)
+    assert merged.packages == body.packages
+    assert any(line.startswith("weight_each") for line in merged.conflicts)
+
+
+@pytest.mark.parametrize(("body_unit", "doc_unit"), [("lb", None), (None, "kg")], ids=str)
+def test_merge_total_weight_unit_one_side_none_is_conflict(
+    body_unit: str | None, doc_unit: str | None
+) -> None:
+    """Mục 5.2 Đơn vị: áp cho `total_weight`; đơn vị của `body` giữ nguyên."""
+    body = PickupInfo.model_validate(
+        {"total_weight": _v("1000").model_dump(), "total_weight_unit": body_unit}
+    )
+    docs = PickupInfo.model_validate(
+        {"total_weight": _f("1000").model_dump(), "total_weight_unit": doc_unit}
+    )
+    merged = merge_documents(body, docs)
+    assert (merged.total_weight, merged.total_weight_unit) == (body.total_weight, body_unit)
+    assert any(line.startswith("total_weight") for line in merged.conflicts)
+
+
+@pytest.mark.parametrize("total_in_body", [True, False], ids=["total-email", "total-file"])
+def test_merge_rechecks_total_weight_across_sources(total_in_body: bool) -> None:
+    """Mục 5.2: sau khi gộp, tổng ghi và tổng tính lệch quá 5% thì thêm conflict `total_weight`."""
+    make_total, make_line = (_v, _f) if total_in_body else (_f, _v)
+    total = PickupInfo(total_weight=make_total("2600"))
+    lines = PickupInfo(
+        packages=[PackageLine(quantity=make_line("4"), weight_each=make_line("500"))]
+    )
+    body, docs = (total, lines) if total_in_body else (lines, total)
+    conflicts = merge_documents(body, docs).conflicts
+    assert len(conflicts) == 1
+    assert conflicts[0].startswith("total_weight")
+
+
+def test_extract_first_pass_ignores_file() -> None:
+    """Mục 5.2: lượt 1 bỏ qua `file`, giá trị vẫn là từ email."""
+    reply = _full_reply()
+    reply["city"] = {"value": "Testville", "email": 3, "file": "packing.pdf", "quote": "Testville"}
+    info = _extract(_data(), FakeCall(reply))
+    assert info.city is not None
+    assert (info.city.filename, info.city.email_id, info.city.verified) == (None, 41, True)

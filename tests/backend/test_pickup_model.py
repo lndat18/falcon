@@ -161,3 +161,14 @@ def test_total_weight_mixed_line_units() -> None:
 def test_total_weight_unknown(info: PickupInfo) -> None:
     """Mục 5.1: không tính được thì `None`."""
     assert total_weight_lb(info) is None
+
+
+@pytest.mark.parametrize("from_file", ["quantity", "weight_each"])
+def test_total_weight_email_total_beats_values_from_file(from_file: str) -> None:
+    """Mục 5.1: email thắng chứng từ, tổng ghi trong email không bị số từ file thay."""
+    value = Sourced(value="3", filename="packing.pdf")
+    info = PickupInfo(
+        packages=[_line(), _line().model_copy(update={from_file: value})],
+        total_weight=_s("1,750"),
+    )
+    assert total_weight_lb(info) == pytest.approx(1750.0)
