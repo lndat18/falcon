@@ -193,3 +193,95 @@ def test_strip_disclaimers_removes_repeated_notices_mục_4_3(opening: str) -> N
 def test_strip_disclaimers_keeps_real_closing_message_mục_4_3() -> None:
     body = "Our office will be closed tomorrow, please pick up today."
     assert strip_disclaimers(body) == body
+
+
+# --- cleaning_spec.md mục 4.2: hai chấm kiểu Trung "：" (U+FF1A) trong header thư trích dẫn ---
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "From： Ann <a@x.example>\nSent： Monday\nTo： b@x.example\nSubject： Re: AE-1",
+        "From：Ann <a@x.example>\nSent：Monday\nTo：b@x.example\nSubject：Re: AE-1",
+        "发件人： Ann <a@x.example>\n发送时间： 2026-12-07 10:00\n"
+        "收件人： b@x.example\n主题： AE-1",
+        "发件人：Ann <a@x.example>\n发送时间：2026-12-07 10:00\n收件人：b@x.example\n"
+        "抄送：c@x.example\n主题：AE-1",
+    ],
+    ids=["english_spaced", "english_tight", "chinese_spaced", "chinese_tight_cc"],
+)
+def test_split_reply_cuts_full_width_colon_headers_mục_4_2(header: str) -> None:
+    new, quoted = split_reply(f"Weight 652 lbs\n\n{header}\n\nold text")
+    assert new.strip() == "Weight 652 lbs"
+    assert quoted.startswith(header.splitlines()[0])
+    assert "old text" in quoted
+
+
+def test_split_reply_keeps_full_width_from_without_header_fields_mục_4_2() -> None:
+    body = "From： the dock side we have 2 doors\nThanks"
+    assert split_reply(body) == (body, "")
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["From", "Sent", "To", "Cc", "Subject", "发件人", "发送时间", "收件人", "抄送", "主题"],
+)
+def test_is_header_line_accepts_full_width_colon_mục_4_2(name: str) -> None:
+    from falcon.agent.cleaning.email_cleaner import is_header_line
+
+    assert is_header_line(f"{name}： value")
+    assert is_header_line(f"> {name}：value")
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["Total weight： 652 lbs", "Please send it to the dock： door 2", "总重量：652 lbs"],
+)
+def test_is_header_line_rejects_other_full_width_colon_lines_mục_4_2(line: str) -> None:
+    from falcon.agent.cleaning.email_cleaner import is_header_line
+
+    assert not is_header_line(line)
+
+
+# --- cleaning_spec.md mục 4.3: hai đoạn chân thư của Baylink ---
+
+
+@pytest.mark.parametrize("colon", [" : ", ": ", "： ", " ： ", "："])
+def test_strip_disclaimers_removes_warning_footer_mục_4_3(colon: str) -> None:
+    body = (
+        f"Pallet count is 3.\n\nWarning{colon}The information contained in this message is "
+        "for the named recipient.\nSECOND-LINE of the same paragraph.\n\nCargo ships Friday."
+    )
+    result = strip_disclaimers(body)
+    assert "information contained" not in result
+    assert "SECOND-LINE" not in result
+    assert "Pallet count is 3." in result
+    assert "Cargo ships Friday." in result
+
+
+def test_strip_disclaimers_removes_search_notes_footer_mục_4_3() -> None:
+    body = (
+        "Pallet count is 3.\n\n"
+        "*** Notes: all air shipments will be subject to search and inspect. ***\n\n"
+        "Cargo ships Friday."
+    )
+    result = strip_disclaimers(body)
+    assert "search and inspect" not in result
+    assert "Notes" not in result
+    assert "Pallet count is 3." in result
+    assert "Cargo ships Friday." in result
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "Warning : the forklift at door 2 is broken.",
+        "Please read the warning : the information on the label is wrong.",
+        "Notes: please call the driver before pickup.",
+        "*** Notes: driver must bring a photo ID. ***",
+        "My notes: all 3 pallets passed search and inspect.",
+    ],
+    ids=["warning_line", "warning_mid", "notes_line", "notes_stars", "notes_mid"],
+)
+def test_strip_disclaimers_keeps_other_warning_and_notes_mục_4_3(body: str) -> None:
+    assert strip_disclaimers(body) == body
