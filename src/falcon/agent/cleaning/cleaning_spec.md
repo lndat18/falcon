@@ -66,6 +66,8 @@ inspect. ***". Chữ "warning" hay "notes" trong câu khác được giữ.
 Mẫu gồm hai vế ("This e-mail ... confidential", "Member of ... Network") chỉ khớp khi hai vế nằm trong **cùng một
 câu**: giữa chúng không có dấu `.`, `!`, `?`, và cách nhau không quá 120 ký tự. Câu bị xuống dòng vẫn khớp. Nhắc
 chữ "confidential" hay "network" ở câu khác không được làm mất đoạn.
+Cũng nhận câu mở đầu khuyến cáo "This email ... is/are intended only/solely for ..." (cả "The contents of this
+e-mail ... are intended solely for ..."), hai vế trong cùng một câu như trên.
 
 **4.4. Tách khối chữ ký.**
 
