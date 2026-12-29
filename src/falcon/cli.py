@@ -1001,7 +1001,7 @@ def clean_signatures(
         _SIGNATURE_MODEL
     ),
 ) -> None:
-    """Rút tên, công ty, địa chỉ, điện thoại từ chữ ký của người ngoài bằng LLM.
+    """Rút tên, công ty, địa chỉ, điện thoại từ chữ ký của mọi người gửi bằng LLM.
 
     Chỉ gửi khối chữ ký cho Claude; mỗi khối gọi một lần. Chỉ in số đếm.
     """

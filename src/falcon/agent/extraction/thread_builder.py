@@ -97,14 +97,15 @@ def build_extraction_input(
 
     Args:
         shipment: Shipment kèm toàn bộ email, đọc từ `ShipmentRepository`.
-        internal_addresses: Địa chỉ riêng lẻ của nhân viên Baylink không thuộc domain
-            `baylinkusa.com` (ví dụ Gmail); chữ ký của họ chỉ còn tên.
+        internal_addresses: Không còn dùng (chữ ký của mọi người gửi được xử lý như
+            nhau); giữ để không đổi chữ ký hàm.
         parties: Bảng tra kênh; mặc định đọc từ `config/parties.toml`.
         signatures: Trường chữ ký đã rút, theo `block_key`.
 
     Returns:
-        `ExtractionInput` với email xếp cũ → mới. Chữ ký ở cuối mỗi thư được rút thành một
-        dòng (xem `signature`); khối chưa rút được thì nằm lại cuối thân.
+        `ExtractionInput` với email xếp cũ → mới. Chữ ký ở cuối mỗi thư được thay bằng các dòng
+        tên, email, công ty, địa chỉ, điện thoại (xem `signature`); khối chưa rút được thì
+        nằm lại cuối thân.
 
     """
     directory = parties if parties is not None else load_party_directory()
