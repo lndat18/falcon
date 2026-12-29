@@ -229,11 +229,11 @@ class _Dom(HTMLParser):
 
     def by_id(self, element_id: str) -> dict[str, Any]:
         (found,) = [e for e in self.elements if e["attrs"].get("id") == element_id]
-        return cast("dict[str, Any]", found)
+        return found
 
     def body(self) -> dict[str, Any]:
         (found,) = [e for e in self.elements if _has_class(e, "pickup-body")]
-        return cast("dict[str, Any]", found)
+        return found
 
 
 def _has_class(element: dict[str, Any], name: str) -> bool:
