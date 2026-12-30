@@ -39,7 +39,7 @@ class MyUnishippers(Portal):
     url = "https://www.myunishippers.com/ship/ltl"
     env_prefix = "MYUNISHIPPERS"
     hosts = ("www.myunishippers.com", "auth.myunishippers.com")
-    note = "Tính hàng xếp chồng theo ô Stackable đã chọn."
+    note = "Stackability follows the selected Stackable box."
     login_marker = "input#username"
     form_marker = _GET_QUOTE
     result_api = "/svc/shopFlow"
@@ -60,21 +60,21 @@ class MyUnishippers(Portal):
 
     def quote(self, page: Page, request: QuoteRequest) -> list[QuoteOption]:
         """Điền form, bấm Get Quote."""
-        step = self.report("chọn bao bì")
+        step = self.report("select packaging")
         try:
             self._choose(page, "handlingUnitTypes", request.packaging)
-            step = self.report("kích thước")
+            step = self.report("dimensions")
             self._fill(page, "numUnits", str(request.quantity))
             self._choose(page, "stackable", "Yes" if request.stackable else "No")
             self._fill(page, "length", number(request.length_in))
             self._fill(page, "width", number(request.width_in))
             self._fill(page, "height", number(request.height_in))
-            step = self.report("cân và class")
+            step = self.report("weight and class")
             self._choose(page, "commodityClass", request.freight_class)
             self._fill(page, "weight", number(request.total_weight_lb))
-            step = self.report("ngày lấy")
+            step = self.report("pickup date")
             self._fill(page, "shippingDate", request.ship_date.strftime(self.date_format))
-            step = self.report("địa chỉ")
+            step = self.report("addresses")
             page.get_by_text("Clear All", exact=True).first.click()  # không phải thẻ button
             postal = page.locator("mat-form-field", has_text="Postal Code").locator("input")
             for index, zip_code in enumerate((request.origin_zip, request.dest_zip)):
@@ -83,8 +83,8 @@ class MyUnishippers(Portal):
                 page.wait_for_timeout(3000)
                 page.keyboard.press("Escape")
                 if postal.nth(index).input_value() != zip_code:
-                    raise StepFailed("kiểm ZIP")
-            step = self.report("lấy giá")
+                    raise StepFailed("check ZIP")
+            step = self.report("get rates")
             with page.expect_response(
                 lambda r: "/svc/shopFlow" in r.url, timeout=90_000
             ) as response:

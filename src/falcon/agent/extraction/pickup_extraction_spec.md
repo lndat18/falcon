@@ -46,6 +46,10 @@ email shipper → (lượt 1) model đọc thân thư, không có chữ ký → 
    → còn thiếu địa chỉ hoặc liên hệ và có chữ ký: (lượt 3) model đọc chữ ký → code gộp
    → lưu; còn thiếu thì web ghi "Cần bạn bổ sung"
 ```
+Model chọn theo độ khó (không truyền `--model`): lượt 1 dùng `haiku`; còn thiếu trường bắt buộc, có mâu thuẫn, có câu
+trích không khớp email hoặc lượt lỗi thì đọc lại bằng `sonnet`. Lượt 2 (PDF) dùng `sonnet`, lượt 3 (chữ ký) dùng
+`haiku`. Cột `model` ghi các model đã gọi, ví dụ `haiku+sonnet`. Chưa đo được Haiku sai mà vẫn qua kiểm tra: cần nhãn.
+
 
 **4.1. Lượt 1.** Một lần gọi cho cả shipment. Số mới hơn thay số cũ (cân ước tính → cân cuối); số cũ ghi vào
 `conflicts`. Mỗi giá trị trả `{value, email: n, quote}`.
@@ -170,7 +174,7 @@ def select_documents(candidates: list[DocumentCandidate]) -> tuple[list[Document
 def check_values(info: PickupInfo, texts: Mapping[int, str]) -> PickupInfo   # texts khóa theo email_id
 def merge_documents(body: PickupInfo, documents: PickupInfo) -> PickupInfo
 def merge_signature(known: PickupInfo, signature: PickupInfo) -> PickupInfo
-async def extract_pickup(data: PickupInput, model: str = "opus", call: CallFn = ...) -> PickupInfo
+async def extract_pickup(data: PickupInput, model: str | None = None, call: CallFn = ...) -> PickupInfo
 def build_pickup_input(shipment: ShipmentDetail, *, gold, ai, directory, signatures,
                        candidates: list[DocumentCandidate], load_bytes: Callable[[str], bytes]) -> PickupInput | None
 ```
@@ -220,7 +224,7 @@ trống và ghi `conflicts`.
 
 ### 5.3. CLI
 
-`falcon pickup extract CODE [--model opus]`: in từng trường kèm `#n` hoặc tên file, đánh dấu chưa đối chiếu, danh
+`falcon pickup extract CODE [--model M]`: in từng trường kèm `#n` hoặc tên file, đánh dấu chưa đối chiếu, danh
 sách thiếu, mâu thuẫn, file bỏ qua; lưu vào DB. Không có shipment hoặc không có email shipper đến: báo và thoát mã 1,
 không gọi model. `pickup run` và `pickup eval` thuộc PR 2.
 
@@ -256,7 +260,7 @@ class PickupRepository:   # thêm vào lớp ở 5.1
   `stale_after` (service tắt giữa chừng); đổi thành `running`, `started_at = now()`, trả mã. Không có thì `None`.
   Hai tiến trình không lấy trùng một yêu cầu.
 
-### 6.2. CLI `falcon pickup run [--loop] [--model opus]`
+### 6.2. CLI `falcon pickup run [--loop] [--model M]`
 
 Thiếu `CLAUDE_CODE_OAUTH_TOKEN` hoặc thiếu bảng: báo và thoát mã 1. Không có `--loop` thì xử lý hết yêu cầu đang
 chờ rồi thoát mã 0; có `--loop` thì lặp, chờ 5 giây khi hết việc. Mỗi yêu cầu làm như `pickup extract`:
@@ -314,7 +318,7 @@ bịa. Nhãn sửa từ gợi ý của model nên có thể lạc quan; shipment
 - `đã đo` Claude đọc PDF scan và PDF chữ qua Agent SDK.
 - `đã đo` (ước lượng bằng regex) 20/34 shipment có kích thước và cân trong thân thư; 11 shipment thiếu có PDF.
 - `suy luận` PDF đủ lấp phần lớn chỗ thiếu.
-- `chưa biết` Độ đúng của Opus trên từng trường; lượng nhãn đủ để đo (hiện 34 shipment có email shipper đến).
+- `chưa biết` Độ đúng của Sonnet trên từng trường; lượng nhãn đủ để đo (hiện 34 shipment có email shipper đến).
 - `chưa biết` Trường nào các portal đòi thêm (freight class, liftgate...).
 
 ## 10. Nhật ký thiết kế

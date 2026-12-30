@@ -81,7 +81,7 @@ def test_hazmat_and_missing_warehouse_block_the_request() -> None:
     draft = quote_draft("AE-1", _info(hazmat=_value("UN1993")), Destination())
 
     assert len(draft.missing) == 2
-    with pytest.raises(ValueError, match="Thiếu"):
+    with pytest.raises(ValueError, match="Missing"):
         draft.request(date(2026, 1, 5), True, "55")
 
 

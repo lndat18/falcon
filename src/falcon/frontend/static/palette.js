@@ -82,29 +82,29 @@
 
   // ---- Mục của bảng lệnh ----
   function pageActions() {
-    const out = [{ label: "Tất cả shipment", hint: "Danh sách lô", run: () => { location.href = "/"; } }];
+    const out = [{ label: "All shipments", hint: "Shipment list", run: () => { location.href = "/"; } }];
     if (!isDetail) return out;
     const markAll = document.getElementById("mark-all");
     if (markAll && !markAll.hidden) {
-      out.push({ label: "Đánh dấu tất cả đã đọc", hint: "Lô này", run: () => markAll.requestSubmit() });
+      out.push({ label: "Mark all as read", hint: "This shipment", run: () => markAll.requestSubmit() });
     }
     for (const btn of document.querySelectorAll(".channel-btn")) {
       if (btn.disabled) continue;
-      const label = `Nhóm: ${btn.textContent.replace(/\s+/g, " ").trim()}`;
+      const label = `Group: ${btn.textContent.replace(/\s+/g, " ").trim()}`;
       out.push({
         label,
-        hint: "Lọc email",
+        hint: "Filter emails",
         run: () => { if (!btn.classList.contains("active")) btn.click(); },
       });
     }
     return out;
   }
   function codeItems() {
-    if (codesState === "loading") return [{ label: "Đang tải danh sách lô…", disabled: true }];
-    if (codesState === "error") return [{ label: "Không tải được danh sách lô", disabled: true }];
+    if (codesState === "loading") return [{ label: "Loading shipments…", disabled: true }];
+    if (codesState === "error") return [{ label: "Could not load shipments", disabled: true }];
     return (codes ?? []).map((c) => ({
       label: c.code,
-      hint: c.unread_count ? `${c.unread_count} chưa đọc · ${c.email_count} email` : `${c.email_count} email`,
+      hint: c.unread_count ? `${c.unread_count} unread · ${c.email_count} email` : `${c.email_count} email`,
       run: () => { location.href = `/shipments/${encodeURIComponent(c.code)}`; },
     }));
   }
@@ -157,7 +157,7 @@
       const li = document.createElement("li");
       li.className = "kb-item";
       li.setAttribute("aria-disabled", "true");
-      li.textContent = "Không có kết quả";
+      li.textContent = "No results";
       list.append(li);
     }
     input.setAttribute("aria-activedescendant", items.length ? `palette-opt-${active}` : "");

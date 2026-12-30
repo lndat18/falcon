@@ -1,4 +1,4 @@
-"""Test mục "Bản đã làm sạch" trên trang shipment (`cleaning_spec.md` mục 10), dữ liệu bịa."""
+"""Test mục "Cleaned version" trên trang shipment (`cleaning_spec.md` mục 10), dữ liệu bịa."""
 
 import html
 import logging
@@ -114,7 +114,7 @@ def test_each_pane_shows_its_cleaned_text_mục_10(tmp_path: Path) -> None:
         assert len(found) == 1
         attributes, inner = found[0]
         assert not re.search(r"\bopen\b", attributes)
-        assert re.search(r"<summary[^>]*>\s*Bản đã làm sạch\s*</summary>", inner)
+        assert re.search(r"<summary[^>]*>\s*Cleaned version\s*</summary>", inner)
         assert _pre_text(inner) == expected
 
 
@@ -161,7 +161,7 @@ def test_no_function_no_section_mục_10(tmp_path: Path) -> None:
     page = _page(tmp_path, None)
 
     assert DETAILS.search(page) is None
-    assert all("Bản đã làm sạch" not in pane for pane in _panes(page).values())
+    assert all("Cleaned version" not in pane for pane in _panes(page).values())
     assert "raw body 1" in page
 
 
@@ -170,7 +170,7 @@ def test_email_without_key_has_no_section_mục_10(tmp_path: Path) -> None:
     panes = _panes(_page(tmp_path, lambda conn, emails: {2: "only two"}))
 
     assert DETAILS.search(panes[1]) is None
-    assert "Bản đã làm sạch" not in panes[1]
+    assert "Cleaned version" not in panes[1]
     assert "raw body 1" in panes[1]
     assert DETAILS.search(panes[2]) is not None
 

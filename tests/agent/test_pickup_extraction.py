@@ -520,6 +520,7 @@ def _without(*keys: str) -> dict[str, object]:
 
 
 def _extract(data: PickupInput, call: FakeCall, **kwargs: Any) -> PickupInfo:
+    kwargs.setdefault("model", "sonnet")  # một model cho mọi lượt; định tuyến có test riêng
     return asyncio.run(extract_pickup(data, call=call, **kwargs))
 
 
@@ -530,7 +531,7 @@ def test_extract_complete_body_stops_after_first_call() -> None:
     ((_, prompt, documents, model),) = call.calls
     assert documents == []
     assert EMAIL_TEXT in prompt
-    assert model == "opus"
+    assert model == "sonnet"
     assert info.missing == []
     assert info.city is not None
     assert (info.city.email_id, info.city.verified, info.city.filename) == (41, True, None)
@@ -1136,3 +1137,39 @@ def test_build_input_unextracted_signature_stays_in_body() -> None:
     assert data is not None
     assert "9 Zeta Office Way" in data.email_texts[1]
     assert (data.signature_prompt, data.signature_texts) == ("", {})
+
+
+# --- mục 4: chọn model theo độ khó (không ép model) ---
+
+
+def _routed(call: FakeCall, data: PickupInput) -> PickupInfo:
+    return _extract(data, call, model=None)
+
+
+def test_routing_keeps_haiku_when_email_is_enough() -> None:
+    call = FakeCall(_full_reply())
+    info = _routed(call, _data())
+    assert [model for *_, model in call.calls] == ["haiku"]
+    assert info.models == ["haiku"]
+
+
+def test_routing_retries_with_sonnet_when_something_is_missing() -> None:
+    call = FakeCall(_without("zip_code"), _full_reply())
+    info = _routed(call, _data())
+    assert [model for *_, model in call.calls] == ["haiku", "sonnet"]
+    assert info.zip_code is not None
+    assert info.models == ["haiku", "sonnet"]
+
+
+def test_routing_retries_with_sonnet_when_haiku_fails() -> None:
+    call = FakeCall(RuntimeError("x"), _full_reply())
+    info = _routed(call, _data())
+    assert [model for *_, model in call.calls] == ["haiku", "sonnet"]
+    assert info.zip_code is not None
+
+
+def test_routing_keeps_haiku_result_when_sonnet_fails() -> None:
+    call = FakeCall(_without("zip_code"), RuntimeError("x"))
+    info = _routed(call, _data())
+    assert info.missing == ["zip_code"]
+    assert info.packages

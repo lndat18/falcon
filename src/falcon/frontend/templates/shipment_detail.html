@@ -70,13 +70,13 @@
 {%- set chan = channels.channel_by_email.get(e.id, "unknown") %}
 {%- set source = "AI" if e.id in channels.ai_applied_ids else "code" %}
 <span class="gold-mark" data-email-id="{{ e.id }}" data-code-group="{{ chan }}" data-source="{{ source }}"
-  {%- if label and label != chan %} title="Nhãn: {{ label }} · {{ source }}: {{ chan }}"{% endif %}>
+  {%- if label and label != chan %} title="Label: {{ label }} · {{ source }}: {{ chan }}"{% endif %}>
   {%- if label %}✓{% if label != chan %} ⚠{% endif %}{% endif %}</span>
 {%- endmacro %}
 {% macro ai_mark(e) %}
 {%- set ai = channels.ai_by_email.get(e.id) %}
-{%- if ai and ai.applied %}<span class="ai-mark muted" title="Nhóm do AI gán, code không nhận ra">AI</span>
-{%- elif ai and ai.party %}<span class="ai-mark muted" title="AI chỉ gợi ý, chờ bạn chọn Nhóm đúng">AI? {{ ai.party.value }}</span>
+{%- if ai and ai.applied %}<span class="ai-mark muted" title="Group assigned by AI, not recognized by code">AI</span>
+{%- elif ai and ai.party %}<span class="ai-mark muted" title="AI suggestion only, waiting for you to pick the correct group">AI? {{ ai.party.value }}</span>
 {%- endif %}
 {%- endmacro %}
 {% macro mail_row(e, extra="") %}
@@ -98,39 +98,39 @@
 {% for e in shipment.emails %}{% if gold.get(e.id) and gold.get(e.id) != channels.channel_by_email.get(e.id, "unknown") %}{% set mismatch.total = mismatch.total + 1 %}{% endif %}{% endfor %}
 <div class="topbar shipment-head">
   <div class="head-row">
-    <a href="/" title="Về danh sách lô (u hoặc Esc)" aria-keyshortcuts="u Escape">&larr; All shipments</a>
+    <a href="/" title="Back to shipments (u or Esc)" aria-keyshortcuts="u Escape">&larr; All shipments</a>
     <h1>{{ shipment.code }}</h1>
     <span class="muted">{{ email_total }} email{{ "" if email_total == 1 else "s" }}
       <span class="unread-part">· <strong id="unread-total">{{ (unread_total ~ " unread") if unread_total }}</strong></span></span>
     <form id="mark-all" method="post" action="/shipments/{{ shipment.code | urlencode }}/read"
         {%- if not unread_total %} hidden{% endif %}>
-      <button type="submit" title="Đánh dấu tất cả đã đọc (Ctrl+K, rồi chọn lệnh)">Mark all as read</button>
+      <button type="submit" title="Mark all as read (Ctrl+K, then pick the command)">Mark all as read</button>
     </form>
     <button type="button" id="mail-dark-toggle" aria-pressed="false"
-          title="Đảo màu thân mail sang nền tối (ảnh cũng bị đảo màu)">Nền tối thân mail</button>
-    <div class="review" role="group" aria-label="Duyệt nhãn">
-      <span class="muted" id="gold-progress" data-total="{{ email_total }}">Đã duyệt {{ gold | length }}/{{ email_total }}</span>
+          title="Invert the email body to a dark background (images are inverted too)">Dark email body</button>
+    <div class="review" role="group" aria-label="Label review">
+      <span class="muted" id="gold-progress" data-total="{{ email_total }}">Reviewed {{ gold | length }}/{{ email_total }}</span>
       <form id="gold-accept" method="post" action="/shipments/{{ shipment.code | urlencode }}/gold/accept"
           data-count="{{ accept_count }}" data-ai-count="{{ accept_ai_count }}">
-        <button type="submit" title="Lấy nhóm đang hiện (code hoặc AI gán) làm nhãn cho mọi email chưa duyệt (bỏ qua unknown/conflict)">Đúng hết</button>
+        <button type="submit" title="Use the shown group (from code or AI) as the label for every unreviewed email (skips unknown/conflict)">All correct</button>
       </form>
       <form id="gold-holdout" method="post" action="/shipments/{{ shipment.code | urlencode }}/gold/holdout">
         <input type="hidden" name="holdout" value="{{ 0 if holdout else 1 }}">
         <button type="submit" class="holdout-btn{{ ' active' if holdout }}" aria-pressed="{{ 'true' if holdout else 'false' }}"
-          title="{{ 'Đang giữ riêng: shipment này chỉ dùng để đo, không tự thêm vào bảng tra. Bấm để bỏ.' if holdout else 'Giữ riêng shipment này làm bài kiểm tra: không tự thêm vào bảng tra, chỉ dùng để đo độ đúng trên dữ liệu chưa từng thấy. Bấm trước khi duyệt.' }}">{{ 'Giữ riêng ✓' if holdout else 'Giữ riêng' }}</button>
+          title="{{ 'Held out: this shipment is only used for measurement and is never added to the lookup table. Click to release.' if holdout else 'Hold out this shipment as a test: it is never added to the lookup table and only measures accuracy on unseen data. Click before reviewing.' }}">{{ 'Held out ✓' if holdout else 'Hold out' }}</button>
       </form>
     </div>
-    <div class="view-tabs" role="group" aria-label="Chức năng của lô">
+    <div class="view-tabs" role="group" aria-label="Shipment views">
       <button type="button" id="mail-view" class="view-tab active" aria-pressed="true">Email</button>
       <button type="button" id="pickup-toggle" class="view-tab pickup-btn" aria-pressed="false" aria-controls="pickup-panel"
-          title="Thông tin kiện hàng và địa chỉ lấy hàng để book trucker">Pickup</button>
+          title="Package details and pickup address for booking a trucker">Pickup</button>
     </div>
   </div>
   <div class="head-row head-tools">
-    <input type="search" id="mail-search" maxlength="64" placeholder="Tìm: #23, người gửi, domain, nội dung"
-         aria-label="Tìm email trong shipment" title="Lọc danh sách theo số #n, mã email, người gửi/nhận, subject hoặc nội dung; nhiều từ thì phải khớp hết">
-    <span class="channel-tabs" role="group" aria-label="Phân loại theo nhóm">
-      <button type="button" class="channel-btn active" data-channel="" title="Toàn bộ email, xếp theo ngày">
+    <input type="search" id="mail-search" maxlength="64" placeholder="Search: #23, sender, domain, content"
+         aria-label="Search emails in this shipment" title="Filter by #n, email id, sender/recipient, subject or content; all words must match">
+    <span class="channel-tabs" role="group" aria-label="Filter by group">
+      <button type="button" class="channel-btn active" data-channel="" title="All emails, by date">
         All <span class="muted">({{ shipment.emails | length }})</span>
       </button>
       {% for tab in channels.tabs %}
@@ -140,9 +140,9 @@
       </button>
       {% endfor %}
       <button type="button" class="channel-btn" id="mismatch-toggle" aria-pressed="false"
-              title="Chỉ hiện email bạn gán khác nhóm đang hiện (hàng đánh dấu đỏ), để duyệt lại"
+              title="Show only emails whose label differs from the shown group (rows marked red), to review again"
               {%- if not mismatch.total %} disabled{% endif %}>
-        Lệch <span class="muted" id="mismatch-count">({{ mismatch.total }})</span>
+        Mismatch <span class="muted" id="mismatch-count">({{ mismatch.total }})</span>
       </button>
     </span>
   </div>
@@ -179,22 +179,22 @@
         <dl>
           {{ recipients("From", contacts([e.from_addr], [e.from_name]) if e.from_addr else []) }}
           <dt>Time:</dt><dd>{{ e.sent_at | full_datetime }}</dd>
-          <dt>Nhóm đúng:</dt>
-          <dd><select class="gold-select" data-email-id="{{ e.id }}" aria-label="Nhóm đúng của email">
-            <option value="">(chưa duyệt)</option>
+          <dt>Correct group:</dt>
+          <dd><select class="gold-select" data-email-id="{{ e.id }}" aria-label="Correct group for this email">
+            <option value="">(not reviewed)</option>
             {% for party in gold_parties %}
             <option value="{{ party }}"{% if gold.get(e.id) == party %} selected{% endif %}>{{ party }}</option>
             {% endfor %}
           </select>
             <div class="party-box" data-email-id="{{ e.id }}" data-unknown="{{ channels.unknown_by_email.get(e.id, []) | tojson | forceescape }}" role="status" aria-live="polite">
               {%- if not holdout and gold.get(e.id) and channels.unknown_by_email.get(e.id) %}
-              <button type="button" class="party-retry" title="Địa chỉ lạ: {{ channels.unknown_by_email[e.id] | join(', ') }}">Thêm địa chỉ lạ vào bảng tra</button>
+              <button type="button" class="party-retry" title="Unknown addresses: {{ channels.unknown_by_email[e.id] | join(', ') }}">Add unknown addresses to lookup table</button>
               {%- endif %}</div></dd>
           {% set ai = channels.ai_by_email.get(e.id) %}
           {% if ai %}
           <dt class="ai-note">AI:</dt>
-          <dd class="ai-note">{{ ai.party.value if ai.party else "không rõ" }}
-            <span class="muted">({{ "chắc" if ai.applied else "khá chắc, chờ duyệt" if ai.status == "classified" else "không chắc, chờ duyệt" }})</span>
+          <dd class="ai-note">{{ ai.party.value if ai.party else "unknown" }}
+            <span class="muted">({{ "confident" if ai.applied else "fairly confident, needs review" if ai.status == "classified" else "not sure, needs review" }})</span>
             {%- if ai.reason %} · {{ ai.reason }}{% endif %}
             {% if ai.evidence %}<blockquote class="muted">{{ ai.evidence }}</blockquote>{% endif %}</dd>
           {% endif %}
@@ -222,7 +222,7 @@
       </div>
       {% if e.id in cleaned %}
       <details class="cleaned">
-        <summary>Bản đã làm sạch</summary>
+        <summary>Cleaned version</summary>
         <pre>{{ cleaned[e.id] }}</pre>
       </details>
       {% endif %}
@@ -238,14 +238,14 @@
       {% endif %}
     </article>
     {% endfor %}
-    <section class="pane pickup-pane" id="pickup-panel" aria-label="Thông tin pickup" hidden>
+    <section class="pane pickup-pane" id="pickup-panel" aria-label="Pickup details" hidden>
       {% if pickup %}{% include "_pickup.html" %}
-      {% else %}<p class="muted">Không đọc được thông tin pickup.</p>{% endif %}
+      {% else %}<p class="muted">Could not read pickup details.</p>{% endif %}
     </section>
   </section>
 </div>
-<dialog id="progress-dialog" class="kb-dialog" aria-label="Tiến trình lấy giá">
-  <form method="dialog" style="display: flex; justify-content: flex-end"><button>Đóng (Esc)</button></form>
+<dialog id="progress-dialog" class="kb-dialog" aria-label="Quote progress">
+  <form method="dialog" style="display: flex; justify-content: flex-end"><button>Close (Esc)</button></form>
   <div id="quote-progress"></div>
 </dialog>
 <script>
@@ -260,17 +260,17 @@
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams({ party: select.value }),
       }).catch(() => null);
-      if (!res || !res.ok) { alert("Không lưu được nhãn. Tải lại trang rồi thử lại."); return; }
+      if (!res || !res.ok) { alert("Could not save the label. Reload the page and try again."); return; }
       for (const mark of document.querySelectorAll(`.gold-mark[data-email-id="${id}"]`)) {
         const differs = select.value && select.value !== mark.dataset.codeGroup;
         mark.textContent = select.value ? CHECK + (differs ? " " + WARN : "") : "";
-        if (differs) mark.title = `Nhãn: ${select.value} · ${mark.dataset.source}: ${mark.dataset.codeGroup}`;
+        if (differs) mark.title = `Label: ${select.value} · ${mark.dataset.source}: ${mark.dataset.codeGroup}`;
         else mark.removeAttribute("title");
       }
       refreshMismatch(id, select.value);
       const progress = document.getElementById("gold-progress");
       const done = new Set([...document.querySelectorAll(".gold-select")].filter((s) => s.value).map((s) => s.dataset.emailId)).size;
-      progress.textContent = `Đã duyệt ${done}/${progress.dataset.total}`;
+      progress.textContent = `Reviewed ${done}/${progress.dataset.total}`;
       if (select.value) syncParties(id);
     });
   }
@@ -288,20 +288,20 @@
     b.type = "button"; b.textContent = text; b.addEventListener("click", onClick);
     return b;
   };
-  const describe = (e) => `${e.kind === "domain" ? "domain" : "địa chỉ"} ${e.value} \u2192 ${e.party}`;
+  const describe = (e) => `${e.kind === "domain" ? "domain" : "address"} ${e.value} \u2192 ${e.party}`;
   const failure = async (res) => {
     const body = await res.json().catch(() => ({}));
-    return typeof body.detail === "string" ? body.detail : `Lỗi ${res.status}`;
+    return typeof body.detail === "string" ? body.detail : `Error ${res.status}`;
   };
   function showAdded(box, entry) {
     box.replaceChildren();
     const text = document.createElement("span");
-    text.textContent = `Đã thêm ${describe(entry)} `;
-    const undo = makeButton("Hoàn tác", async () => {
+    text.textContent = `Added ${describe(entry)} `;
+    const undo = makeButton("Undo", async () => {
       undo.disabled = true;
       const res = await postForm("/parties/undo", entry).catch(() => null);
       box.replaceChildren(document.createTextNode(
-        !res || !res.ok ? "Không hoàn tác được." : (await res.json()).removed ? `Đã hoàn tác ${describe(entry)}. Tải lại trang để cập nhật nhóm.` : "Mục này không còn trong bảng tra."));
+        !res || !res.ok ? "Could not undo." : (await res.json()).removed ? `Undid ${describe(entry)}. Reload the page to update groups.` : "This entry is no longer in the lookup table."));
     });
     box.append(text, undo);
   }
@@ -315,21 +315,21 @@
     box.replaceChildren();
     const intro = document.createElement("div");
     intro.className = "muted";
-    intro.textContent = "Chưa rõ khóa nào thuộc nhóm nào. Chọn nhóm rồi bấm Thêm cho từng khóa:";
+    intro.textContent = "It's unclear which key belongs to which group. Pick a group and click Add for each key:";
     box.append(intro);
     for (const entry of entries) {
       const row = document.createElement("div");
       const name = document.createElement("span");
       name.textContent = `${entry.value} `;
       const pick = document.createElement("select");
-      pick.setAttribute("aria-label", `Nhóm của ${entry.value}`);
+      pick.setAttribute("aria-label", `Group of ${entry.value}`);
       for (const party of PARTIES) pick.add(new Option(party, party, false, party === entry.party));
-      const add = makeButton(`Thêm ${entry.kind === "domain" ? "domain" : "địa chỉ"}`, async () => {
+      const add = makeButton(`Add ${entry.kind === "domain" ? "domain" : "address"}`, async () => {
         add.disabled = true;
         const res = await postForm("/parties", { email_id: emailId, address: sourceAddress(emailId, entry), party: pick.value }).catch(() => null);
         if (res && res.ok) { row.replaceChildren(); showAdded(row, (await res.json()).entries[0]); return; }
         add.disabled = false;
-        row.append(document.createTextNode(` ${res ? await failure(res) : "Không kết nối được."}`));
+        row.append(document.createTextNode(` ${res ? await failure(res) : "Could not connect."}`));
       });
       row.append(name, pick, add);
       box.append(row);
@@ -339,11 +339,11 @@
     const box = document.querySelector(`.party-box[data-email-id="${emailId}"]`);
     const res = await postForm("/parties/auto", { email_id: emailId }).catch(() => null);
     if (!box) return;
-    if (!res || !res.ok) { box.textContent = res ? await failure(res) : "Không cập nhật được bảng tra."; return; }
+    if (!res || !res.ok) { box.textContent = res ? await failure(res) : "Could not update the lookup table."; return; }
     const { status, entries } = await res.json();
     if (status === "added") showAdded(box, entries[0]);
     else if (status === "ask") showAsk(box, emailId, entries);
-    else if (status === "blocked") box.textContent = "Shipment giữ riêng: không thêm vào bảng tra";
+    else if (status === "blocked") box.textContent = "Held-out shipment: not added to the lookup table";
     else box.replaceChildren();
   }
   for (const retry of document.querySelectorAll(".party-retry")) {
@@ -351,8 +351,8 @@
   }
   document.getElementById("gold-accept").addEventListener("submit", (event) => {
     const { count, aiCount } = event.currentTarget.dataset;
-    const ai = aiCount === "0" ? "" : ` (trong đó ${aiCount} email do AI gán)`;
-    if (!confirm(`Gán nhãn bằng nhóm đang hiện cho ${count} email chưa duyệt${ai}?`)) event.preventDefault();
+    const ai = aiCount === "0" ? "" : ` (${aiCount} of them assigned by AI)`;
+    if (!confirm(`Label ${count} unreviewed emails with the shown group${ai}?`)) event.preventDefault();
   });
   // Mỗi email có một hàng ở danh sách theo ngày (`#by-day`, hàng chính) và có thể thêm một hàng
   // ở danh sách của tab nhóm (`.trow`); trạng thái chọn/đã đọc áp dụng cho cả hai.
@@ -407,7 +407,7 @@
   // Hình trực tiếp: giữ một thẻ ảnh qua các lần vẽ lại để không nháy.
   const liveImage = new Image();
   liveImage.className = "quote-shot";
-  liveImage.alt = "Màn hình Chrome đang lấy giá";
+  liveImage.alt = "Chrome screen while getting quotes";
   liveImage.hidden = true;
   async function watchLive() {
     const holder = progressDialog.open && progressBox.querySelector("#quote-live");
@@ -428,7 +428,7 @@
     if (!progressDialog.open) return;
     const url = pickupPath.replace(/pickup$/, "quote-progress");
     const res = await fetch(url, { cache: "no-store" }).catch(() => null);
-    progressBox.innerHTML = res && res.ok ? await res.text() : '<p class="muted">Không đọc được tiến trình.</p>';
+    progressBox.innerHTML = res && res.ok ? await res.text() : '<p class="muted">Could not read progress.</p>';
     progressBox.querySelector("#quote-live")?.append(liveImage);
   }
   pickupPanel.addEventListener("click", (event) => {
@@ -474,7 +474,7 @@
     const body = form ? new URLSearchParams(new FormData(form)) : undefined;
     const res = await fetch(url, { method, body, cache: "no-store" }).catch(() => null);
     if (res && res.ok) pickupPanel.innerHTML = await res.text();
-    else if (method === "POST") alert("Không gửi được yêu cầu. Tải lại trang rồi thử lại.");
+    else if (method === "POST") alert("Could not send the request. Reload the page and try again.");
     await loadProgress();
     watchPickup();
   }

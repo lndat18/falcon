@@ -43,7 +43,7 @@ class QuoteDraft:
     def request(self, ship_date: date, stackable: bool, freight_class_: str) -> QuoteRequest:
         """Ghép ba giá trị user chọn trên form."""
         if self.missing:
-            raise ValueError("Thiếu: " + ", ".join(self.missing))
+            raise ValueError("Missing: " + ", ".join(self.missing))
         return QuoteRequest.model_validate(
             self.fields
             | {"ship_date": ship_date, "stackable": stackable, "freight_class": freight_class_}
@@ -63,20 +63,24 @@ def quote_draft(shipment: str, info: PickupInfo, destination: Destination) -> Qu
     missing: list[str] = []
     fields: dict[str, object] = {"shipment": shipment}
     if info.hazmat is not None and not _NOT_HAZMAT.match(info.hazmat.value):
-        missing.append("hàng nguy hiểm: hỏi giá bằng tay")
+        missing.append("hazmat: request quotes manually")
     if len(info.packages) != 1:
-        missing.append("kích thước kiện" if not info.packages else "chưa hỗ trợ lô nhiều nhóm kiện")
+        missing.append(
+            "package dimensions"
+            if not info.packages
+            else "multiple package groups not supported yet"
+        )
     else:
         line = info.packages[0]
         quantity = None if line.quantity is None else parse_number(line.quantity.value)
         if quantity is None or quantity < 1 or quantity != int(quantity):
-            missing.append("số kiện")
+            missing.append("quantity")
         fields["quantity"] = int(quantity or 0)
         fields["packaging"] = "" if line.packaging is None else packaging_type(line.packaging.value)
         if not fields["packaging"]:
-            missing.append("bao bì")
+            missing.append("packaging")
         factor = _IN_PER_CM if line.dimension_unit == "cm" else 1
-        for name, label in (("length", "dài"), ("width", "rộng"), ("height", "cao")):
+        for name, label in (("length", "length"), ("width", "width"), ("height", "height")):
             item = getattr(line, name)
             value = None if item is None else parse_number(item.value)
             if not value:
@@ -88,15 +92,15 @@ def quote_draft(shipment: str, info: PickupInfo, destination: Destination) -> Qu
         elif (total := total_weight_lb(info)) is not None and quantity:
             weight = total / quantity
         if not weight:
-            missing.append("cân nặng")
+            missing.append("weight")
         fields["weight_lb"] = round(weight or 0, 2)
     if info.zip_code is None:
-        missing.append("ZIP lấy hàng")
+        missing.append("pickup ZIP")
     else:
         fields["origin_zip"] = info.zip_code.value.strip()[:5]
     zips = {w.zip_code.strip()[:5] for w in destination.warehouses if w.zip_code}
     if len(zips) != 1:
-        missing.append("kho giao (ZIP)")
+        missing.append("delivery warehouse (ZIP)")
     else:
         fields["dest_zip"] = zips.pop()
     commodity = info.commodity.value if info.commodity else "General freight"

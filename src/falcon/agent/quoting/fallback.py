@@ -21,9 +21,12 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Agent bắt đầu bằng model rẻ, kẹt lần đầu thì chuyển sang model mạnh cho phần còn lại.
+FAST_MODEL = "haiku"
 FALLBACK_MODEL = "claude-sonnet-5-6"
 MAX_ACTIONS = 20
-NOTE = "AI lấy, nên kiểm lại với ảnh trang."
+_DONE = (": xong", "waited")  # kết quả thao tác không phải là kẹt
+NOTE = "Retrieved by AI, check against the page screenshot."
 
 _PROMPT = """Bạn đang hỏi giá cước LTL trên một trang web. Code tự động bị kẹt, bạn làm tiếp.
 Mỗi lượt trả đúng một thao tác theo schema:
@@ -105,7 +108,7 @@ async def _ask(prompt: str, model: str) -> Action:
         if isinstance(message, ResultMessage) and message.structured_output is not None:
             action = Action.model_validate(message.structured_output)
     if action is None:
-        raise StepFailed("agent không trả lời")
+        raise StepFailed("agent did not respond")
     return action
 
 
@@ -122,7 +125,7 @@ def finish_with_agent(
     portal: Portal,
     request: QuoteRequest,
     failed_step: str,
-    model: str,
+    model: str | None,
     report: Callable[[str], None] = lambda text: None,
 ) -> list[QuoteOption]:
     """Làm tiếp từ trang đang mở; chỉ trả các giá thấy đúng trên trang."""
@@ -134,6 +137,8 @@ def finish_with_agent(
             "response",
             lambda r: payloads.append(r.json()) if portal.result_api in r.url else None,
         )
+    stronger = [] if model else [FALLBACK_MODEL]
+    current = model or FAST_MODEL
     for _ in range(MAX_ACTIONS):
         portal.check_host(page)
         # Trang đã ở kết quả thì code đọc luôn, không cần model.
@@ -152,8 +157,14 @@ def finish_with_agent(
             },
             ensure_ascii=False,
         )
-        report("đang xem trang để chọn thao tác")
-        action = _decide(prompt, model)
+        report("looking at the page to choose an action")
+        try:
+            action = _decide(prompt, current)
+        except StepFailed:
+            if not stronger:
+                raise
+            current = stronger.pop()
+            continue
         if action.action == "done":
             if options := portal.read_results(page, payloads):
                 return options
@@ -167,14 +178,22 @@ def finish_with_agent(
                 if seen_on_page(o.carrier, o.price, text)
             ]
             if not options:
-                raise StepFailed("agent không đọc được giá")
+                if stronger:
+                    current = stronger.pop()
+                    continue
+                raise StepFailed("agent could not read the rates")
             return options
         if action.action == "give_up":
+            if stronger:
+                current = stronger.pop()
+                continue
             # Nói rõ agent đã thử, để không tưởng là chưa chuyển cho agent.
-            raise StepFailed(f"{failed_step}, agent đã thử và bỏ cuộc")
+            raise StepFailed(f"{failed_step}, agent tried and gave up")
         history.append(_perform(page, action, elements, values))
         report(history[-1])
-    raise StepFailed("agent quá số thao tác")
+        if stronger and not history[-1].endswith(_DONE):
+            current = stronger.pop()
+    raise StepFailed("agent exceeded the action limit")
 
 
 def _perform(
@@ -183,17 +202,17 @@ def _perform(
     """Làm một thao tác nếu được phép; trả mô tả để agent biết kết quả."""
     if action.action == "wait":
         page.wait_for_timeout(5000)
-        return "đã chờ"
+        return _DONE[1]
     element = next((e for e in elements if e["element"] == action.element), None)
     if element is None:
-        return "không có element đó"
+        return "no such element"
     target = page.locator(f'[data-agent="{action.element}"]')
     label = f"{action.action} {element['name']!r}"
     try:
         if action.action in ("fill", "choose"):
             value = values.get(action.field)
             if value is None:
-                return f"{label}: không có trường {action.field!r}"
+                return f"{label}: no field {action.field!r}"
             if action.action == "fill":
                 target.press_sequentially("", timeout=5000)
                 target.fill(value, timeout=5000)
@@ -201,10 +220,10 @@ def _perform(
                 target.select_option(label=value, timeout=5000)
         else:
             if not may_click(element["role"], element["name"], tuple(values.values())):
-                return f"{label}: bị chặn"
+                return f"{label}: blocked"
             target.click(timeout=5000)
         page.wait_for_timeout(2000)
     except Exception:  # noqa: BLE001 - agent thử cách khác; không chép thông điệp của trang
-        return f"{label}: không làm được"
+        return f"{label}: failed"
     logger.info("Agent: %s", label)
-    return f"{label}: xong"
+    return f"{label}{_DONE[0]}"

@@ -34,7 +34,9 @@ from falcon.backend.shipments.pickup import (
     total_weight_lb,
 )
 
-DEFAULT_MODEL = "opus"
+# Việc đơn giản giao Haiku; Sonnet cho chứng từ và cho email Haiku đọc không qua kiểm tra.
+FAST_MODEL = "haiku"
+STRONG_MODEL = "sonnet"
 PROMPT_VERSION = "pickup-v3"
 GUIDE_PATH = Path(__file__).parent / "pickup_documents.md"
 MAX_DOCUMENTS = 5
@@ -238,7 +240,7 @@ def check_values(info: PickupInfo, texts: Mapping[int, str]) -> PickupInfo:
         if item is None:
             return None
         if not _well_formed(name, item.value):
-            conflicts.append(f"{name}: giá trị không hợp lệ '{item.value}'")
+            conflicts.append(f"{name}: invalid value '{item.value}'")
             return None
         quote = " ".join(item.quote.split())
         text = normalized.get(item.email_id) if item.email_id is not None else None
@@ -261,7 +263,7 @@ def _with_weight_check(info: PickupInfo, conflicts: list[str]) -> list[str]:
     computed, stated = package_weight_lb(info), stated_weight_lb(info)
     if not computed or not stated or abs(computed - stated) <= computed * _WEIGHT_TOLERANCE:
         return conflicts
-    note = f"total_weight: tổng ghi {stated:.0f} lb, tính từ từng kiện {computed:.0f} lb"
+    note = f"total_weight: stated {stated:.0f} lb, computed from packages {computed:.0f} lb"
     return conflicts if note in conflicts else [*conflicts, note]
 
 
@@ -305,7 +307,7 @@ def _merge_group(
         if mine is None and not mixed:
             update[name] = other
         elif mine is None or mixed or not _same(mine.value, other.value):
-            conflicts.append(f"{name}: chứng từ ghi '{other.value}' {theirs or ''}".rstrip())
+            conflicts.append(f"{name}: document says '{other.value}' {theirs or ''}".rstrip())
     if unit and not had_values and update:
         update[unit] = theirs
     return update
@@ -333,7 +335,7 @@ def merge_documents(body: PickupInfo, documents: PickupInfo) -> PickupInfo:
             lines.append(mine.model_copy(update=line))
         update["packages"] = lines
     elif documents.packages:
-        conflicts.append(f"packages: chứng từ có {len(documents.packages)} nhóm kiện")
+        conflicts.append(f"packages: document has {len(documents.packages)} package groups")
     update["skipped_files"] = body.skipped_files + documents.skipped_files
     merged = body.model_copy(update=update)
     return merged.model_copy(update={"conflicts": _with_weight_check(merged, conflicts)})
@@ -356,7 +358,7 @@ def merge_signature(known: PickupInfo, signature: PickupInfo) -> PickupInfo:
     ]
     if different:
         values = ", ".join(f"{name} '{getattr(signature, name).value}'" for name in different)
-        conflicts.append(f"address: chữ ký ghi {values}")
+        conflicts.append(f"address: signature says {values}")
     else:
         names += ["company", *_SIGNATURE_ADDRESS]
     update: dict[str, object] = {
@@ -466,13 +468,13 @@ def _step_name(system: str) -> str:
 
 
 async def extract_pickup(
-    data: PickupInput, model: str = DEFAULT_MODEL, call: CallFn = call_claude
+    data: PickupInput, model: str | None = None, call: CallFn = call_claude
 ) -> PickupInfo:
     """Đọc email; còn thiếu trường bắt buộc và có PDF thì đọc thêm PDF.
 
     Args:
         data: Input đã dựng bằng `build_pickup_input`.
-        model: Tên model Claude.
+        model: Ép mọi lượt dùng model này; `None` thì chọn theo độ khó (spec mục 4).
         call: Hàm gọi model, thay được khi test.
 
     Returns:
@@ -484,26 +486,65 @@ async def extract_pickup(
     """
     with for_shipment(data.code):
         texts = {data.email_ids[n]: text for n, text in data.email_texts.items()}
+        used: list[str] = []
+
+        async def tracked(
+            system: str, prompt: str, documents: Sequence[Document], chosen: str
+        ) -> dict[str, object]:
+            if chosen not in used:
+                used.append(chosen)
+            return await call(system, prompt, documents, chosen)
+
         try:
-            reply = await call(_EMAIL_SYSTEM, data.prompt, [], model)
-            info = check_values(
-                _to_info(RawPickup.model_validate(reply), data.email_ids, None), texts
-            )
+            info = await _read_emails(data, texts, model, tracked)
         except Exception as exc:
             # Thông báo lỗi gốc có thể chép nội dung email nên chỉ giữ tên loại lỗi.
-            raise RuntimeError(f"Không trích xuất được {data.code}: {type(exc).__name__}") from None
+            raise RuntimeError(f"Could not extract {data.code}: {type(exc).__name__}") from None
 
         missing = missing_required(info)
         if missing and data.documents:
-            info = await _fill_from_documents(info, data, missing, model, call)
+            info = await _fill_from_documents(info, data, missing, model or STRONG_MODEL, tracked)
         if data.signature_prompt and any(getattr(info, n) is None for n in _SIGNATURE_TRIGGERS):
-            info = await _fill_from_signatures(info, data, model, call)
+            info = await _fill_from_signatures(info, data, model or FAST_MODEL, tracked)
         return info.model_copy(
             update={
                 "missing": missing_required(info),
                 "skipped_files": info.skipped_files + data.skipped_files,
+                "models": used,
             }
         )
+
+
+async def _read_emails(
+    data: PickupInput, texts: Mapping[int, str], model: str | None, call: CallFn
+) -> PickupInfo:
+    """Lượt đọc email; không ép model thì thử Haiku trước, chưa đạt mới gọi Sonnet."""
+
+    async def read(chosen: str) -> PickupInfo:
+        reply = await call(_EMAIL_SYSTEM, data.prompt, [], chosen)
+        found = _to_info(RawPickup.model_validate(reply), data.email_ids, None)
+        return check_values(found, texts)
+
+    if model is not None:
+        return await read(model)
+    try:
+        info = await read(FAST_MODEL)
+    except Exception:  # noqa: BLE001 - Haiku lỗi thì còn Sonnet
+        return await read(STRONG_MODEL)
+    if not _needs_stronger(info):
+        return info
+    try:
+        return await read(STRONG_MODEL)
+    except Exception:  # noqa: BLE001 - giữ kết quả Haiku, chỗ thiếu vẫn hiện cho user
+        return info
+
+
+def _needs_stronger(info: PickupInfo) -> bool:
+    """Còn thiếu trường bắt buộc, có mâu thuẫn, hoặc có câu trích không khớp email."""
+    values = [getattr(info, name) for name in TEXT_FIELDS]
+    values += [getattr(line, name) for line in info.packages for name in _PACKAGE_FIELDS]
+    unverified = any(value is not None and not value.verified for value in values)
+    return bool(missing_required(info) or info.conflicts or unverified)
 
 
 async def _fill_from_documents(
@@ -513,11 +554,11 @@ async def _fill_from_documents(
     prompt = f"Shipment {data.code}. Email chưa cho biết: {', '.join(missing)}."
     try:
         reply = await call(system, prompt, data.documents, model)
-        fallback = data.documents[0].filename if len(data.documents) == 1 else "chứng từ"
+        fallback = data.documents[0].filename if len(data.documents) == 1 else "document"
         found = _to_info(RawPickup.model_validate(reply), data.email_ids, fallback)
         return merge_documents(info, check_values(found, {}))
     except Exception as exc:  # noqa: BLE001 - mất lượt đọc file thì vẫn giữ kết quả từ email
-        note = f"documents: không đọc được chứng từ ({type(exc).__name__})"
+        note = f"documents: could not read the documents ({type(exc).__name__})"
         return info.model_copy(update={"conflicts": [*info.conflicts, note]})
 
 
@@ -530,7 +571,7 @@ async def _fill_from_signatures(
         found = _to_info(RawPickup.model_validate(reply), data.email_ids, None)
         return merge_signature(info, check_values(found, texts))
     except Exception as exc:  # noqa: BLE001 - mất lượt đọc chữ ký thì vẫn giữ kết quả trước
-        note = f"signature: không đọc được chữ ký ({type(exc).__name__})"
+        note = f"signature: could not read the signatures ({type(exc).__name__})"
         return info.model_copy(update={"conflicts": [*info.conflicts, note]})
 
 

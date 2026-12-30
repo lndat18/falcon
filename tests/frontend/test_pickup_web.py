@@ -265,18 +265,18 @@ def test_fragment_is_not_a_full_page(client: TestClient) -> None:
 
 
 def test_fragment_idle_without_result(client: TestClient) -> None:
-    """Mục 6.4: `idle`, "Chưa trích xuất.", nút "Trích xuất" bấm được."""
+    """Mục 6.4: `idle`, "Not extracted yet.", nút "Extract" bấm được."""
     dom = _Dom(_fragment(client))
     assert dom.body()["attrs"]["data-status"] == "idle"
-    assert "Chưa trích xuất." in dom.text
+    assert "Not extracted yet." in dom.text
     button = dom.by_id("pickup-run")
-    assert _label(button) == "Trích xuất"
+    assert _label(button) == "Extract"
     assert "disabled" not in button["attrs"]
 
 
 @pytest.mark.parametrize(
     ("status", "message"),
-    [("pending", "Đang chờ service extract…"), ("running", "Đang trích xuất…")],
+    [("pending", "Waiting for the extract service…"), ("running", "Extracting…")],
 )
 def test_fragment_while_waiting(client: TestClient, status: str, message: str) -> None:
     """Mục 6.4: `pending|running` thì có thông báo và nút bị khóa."""
@@ -285,7 +285,7 @@ def test_fragment_while_waiting(client: TestClient, status: str, message: str) -
     assert dom.body()["attrs"]["data-status"] == status
     assert message in dom.text
     assert "disabled" in dom.by_id("pickup-run")["attrs"]
-    assert "Chưa trích xuất." not in dom.text
+    assert "Not extracted yet." not in dom.text
 
 
 def test_fragment_failed(client: TestClient) -> None:
@@ -293,7 +293,7 @@ def test_fragment_failed(client: TestClient) -> None:
     FakePickup.pending = _request("failed", "Chưa có email nhóm shipper gửi đến.")
     dom = _Dom(_fragment(client))
     assert dom.body()["attrs"]["data-status"] == "failed"
-    assert "Lỗi: Chưa có email nhóm shipper gửi đến." in dom.text
+    assert "Error: Chưa có email nhóm shipper gửi đến." in dom.text
     assert "disabled" not in dom.by_id("pickup-run")["attrs"]
 
 
@@ -302,8 +302,8 @@ def test_fragment_shows_result(client: TestClient) -> None:
     _store(_info(**{name: _v(value) for name, value in OPTIONAL.items()}))
     dom = _Dom(_fragment(client))
     assert dom.body()["attrs"]["data-status"] == "idle"
-    assert _label(dom.by_id("pickup-run")) == "Trích xuất lại"
-    assert "Chưa trích xuất." not in dom.text
+    assert _label(dom.by_id("pickup-run")) == "Extract again"
+    assert "Not extracted yet." not in dom.text
     expected = [
         "pallets",
         "48",
@@ -318,16 +318,16 @@ def test_fragment_shows_result(client: TestClient) -> None:
         "TX",
         "75999",
         *OPTIONAL.values(),
-        "Cần bạn bổ sung",
+        "Needs your input",
         "MISSING-MARK",
-        "Mâu thuẫn",
+        "Conflicts",
         "CONFLICT-MARK",
-        "File bỏ qua",
+        "Skipped files",
         "SKIPPED-MARK.docx",
         "MODEL-MARK",
     ]
     assert [value for value in expected if value not in dom.text] == []
-    assert "Thiếu" not in dom.text  # mục 6.4: tiêu đề cũ được thay
+    assert "Missing" not in dom.text  # mục 6.4: tiêu đề cũ được thay
 
 
 def test_fragment_shows_extraction_time(client: TestClient) -> None:
@@ -364,7 +364,7 @@ def test_fragment_keeps_old_result(client: TestClient, status: str) -> None:
     assert "Testville" in dom.text
     assert "524 lb" in dom.text
     button = dom.by_id("pickup-run")
-    assert _label(button) == "Trích xuất lại"
+    assert _label(button) == "Extract again"
     assert ("disabled" in button["attrs"]) == (status != "failed")
     assert ("ERROR-MARK" in dom.text) == (status == "failed")
 
@@ -406,25 +406,25 @@ def test_email_source_is_a_numbered_link(client: TestClient) -> None:
     html = _fragment(client)
     for email_id, number in ((20, 3), (30, 1), (10, 2)):
         assert re.search(rf'<a[^>]*href="#email-{email_id}"[^>]*>\s*#{number}\s*</a>', html)
-    assert "chưa đối chiếu" not in html
-    assert "từ chứng từ" not in html
+    assert "unverified" not in html
+    assert "from document" not in html
 
 
 def test_unverified_email_value_is_marked(client: TestClient) -> None:
-    """Mục 6.4: "chưa đối chiếu" khi `verified` là `False`."""
+    """Mục 6.4: "unverified" khi `verified` là `False`."""
     _store(_info(city=_v("Testville", verified=False)))
-    assert _Dom(_fragment(client)).text.count("chưa đối chiếu") == 1
+    assert _Dom(_fragment(client)).text.count("unverified") == 1
 
 
 def test_file_source_shows_filename(client: TestClient) -> None:
-    """Mục 6.4: nguồn từ file là tên file kèm "từ chứng từ"."""
+    """Mục 6.4: nguồn từ file là tên file kèm "from document"."""
     zip_code = Sourced(value="75999", filename="packing.pdf")
     _store(_info(zip_code=zip_code))
     html = _fragment(client)
     text = _Dom(html).text
     assert "packing.pdf" in text
-    assert "từ chứng từ" in text
-    assert "chưa đối chiếu" not in text
+    assert "from document" in text
+    assert "unverified" not in text
     assert "#email-None" not in html
 
 
@@ -483,7 +483,7 @@ def test_page_has_toggle_and_hidden_panel(client: TestClient) -> None:
     assert any(_has_class(parent, "reader") for parent in body["parents"])
     assert any("hidden" in e["attrs"] for e in [body, *body["parents"]])
     assert body["attrs"]["data-status"] == "idle"
-    assert "Chưa trích xuất." in body["text"]
+    assert "Not extracted yet." in body["text"]
 
 
 def test_page_renders_saved_result(client: TestClient) -> None:
@@ -498,10 +498,10 @@ def test_page_renders_saved_result(client: TestClient) -> None:
 
 
 def test_signature_value_asks_for_confirmation(client: TestClient) -> None:
-    """Mục 6.4: giá trị có `from_signature` thêm "từ chữ ký, cần bạn xác nhận"."""
-    note = "từ chữ ký, cần bạn xác nhận"
+    """Mục 6.4: giá trị có `from_signature` thêm "from signature, please confirm"."""
+    note = "from signature, please confirm"
     _store(_info())
-    assert "từ chữ ký" not in _Dom(_fragment(client)).text
+    assert "from signature" not in _Dom(_fragment(client)).text
     _store(_info(street=_v("9 Office Way", from_signature=True)))
     html = _fragment(client)
     assert _Dom(html).text.count(note) == 1
@@ -518,4 +518,4 @@ def test_clear_removes_result_and_quote_files(client: TestClient, tmp_path: Path
 
     assert FakePickup.record is None
     assert not shot.exists()
-    assert "Chưa trích xuất." in html
+    assert "Not extracted yet." in html

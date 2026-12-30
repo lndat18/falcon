@@ -20,31 +20,31 @@ from falcon.backend.shipments.truckers import is_recommended
 from falcon.frontend.formatting import format_full_datetime
 
 _ADDRESS = (
-    ("company", "Công ty"),
-    ("street", "Đường"),
-    ("city", "Thành phố"),
+    ("company", "Company"),
+    ("street", "Street"),
+    ("city", "City"),
     ("state", "Bang"),
     ("zip_code", "ZIP"),
 )
 _OPTIONAL = (
-    ("contact_name", "Người liên hệ"),
-    ("phone", "Điện thoại"),
+    ("contact_name", "Contact"),
+    ("phone", "Phone"),
     ("email", "Email"),
-    ("ready_date", "Ngày sẵn hàng"),
-    ("pickup_hours", "Giờ lấy hàng"),
-    ("reference", "Số reference"),
-    ("commodity", "Tên hàng"),
+    ("ready_date", "Ready date"),
+    ("pickup_hours", "Pickup hours"),
+    ("reference", "Reference"),
+    ("commodity", "Commodity"),
     ("hazmat", "Hazmat"),
-    ("stackable", "Xếp chồng"),
-    ("transport_note", "Ghi chú vận chuyển"),
+    ("stackable", "Stackable"),
+    ("transport_note", "Transport note"),
 )
 
 _MISSING_LABELS = {
-    "packages": "số kiện",
-    "dimensions": "kích thước",
-    "weight": "cân nặng",
-    "street": "đường",
-    "city": "thành phố",
+    "packages": "quantity",
+    "dimensions": "dimensions",
+    "weight": "weight",
+    "street": "street",
+    "city": "city",
     "state": "bang",
     "zip_code": "ZIP",
 }
@@ -179,8 +179,8 @@ def quotes_view(quotes: Sequence[SiteQuotes], recommended: Sequence[str] = ()) -
             for price, site, option in options
         ],
         sources=[
-            f"{q.site}: hỏi lúc {format_full_datetime(q.quoted_at)}, "
-            f"ngày lấy {q.ship_date:%d/%m/%Y}." + (f" {q.note}" if q.note else "")
+            f"{q.site}: quoted {format_full_datetime(q.quoted_at)}, "
+            f"pickup date {q.ship_date:%d/%m/%Y}." + (f" {q.note}" if q.note else "")
             for q in quotes
         ],
         inputs=list(dict.fromkeys(q.inputs for q in quotes)),
@@ -192,7 +192,7 @@ def destination_view(result: Destination, email_ids: Mapping[int, int]) -> Desti
     airport = None
     if result.source_number is not None:
         airport = FieldView(
-            label="Sân bay đi",
+            label="Departure airport",
             value=" / ".join(result.airports),
             email_id=email_ids[result.source_number],
             number=result.source_number,
@@ -202,11 +202,11 @@ def destination_view(result: Destination, email_ids: Mapping[int, int]) -> Desti
             FieldView(label=label, value=value, from_email=False)
             for label, value in (
                 ("Kho", w.name),
-                ("Đường", w.street),
-                ("Thành phố", w.city),
+                ("Street", w.street),
+                ("City", w.city),
                 ("Bang", w.state),
                 ("ZIP", w.zip_code),
-                ("Điện thoại", w.phone),
+                ("Phone", w.phone),
                 ("Email", ", ".join(w.emails)),
             )
             if value
@@ -236,16 +236,16 @@ def _field(
 def _package(line: PackageLine, numbers: Mapping[int, int]) -> list[FieldView]:
     size_unit = line.dimension_unit
     return [
-        _field("Số lượng", line.quantity, numbers),
-        _field("Bao bì", line.packaging, numbers),
-        _field("Dài", line.length, numbers, size_unit),
-        _field("Rộng", line.width, numbers, size_unit),
+        _field("Quantity", line.quantity, numbers),
+        _field("Packaging", line.packaging, numbers),
+        _field("Length", line.length, numbers, size_unit),
+        _field("Width", line.width, numbers, size_unit),
         _field("Cao", line.height, numbers, size_unit),
-        _field("Cân mỗi kiện", line.weight_each, numbers, line.weight_unit),
+        _field("Weight each", line.weight_each, numbers, line.weight_unit),
     ]
 
 
 def _stated_weight(info: PickupInfo, numbers: Mapping[int, int]) -> FieldView | None:
     if info.total_weight is None:
         return None
-    return _field("Tổng ghi sẵn", info.total_weight, numbers, info.total_weight_unit)
+    return _field("Stated total", info.total_weight, numbers, info.total_weight_unit)

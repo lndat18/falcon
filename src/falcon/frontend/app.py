@@ -183,7 +183,7 @@ async def _form_value(request: Request, name: str) -> str | None:
 def _party_from_form(value: str | None) -> Channel:
     """Nhóm từ form; 422 nếu không thuộc 6 nhóm."""
     if value not in _GOLD_VALUES:
-        raise HTTPException(status_code=422, detail="Nhóm không hợp lệ")
+        raise HTTPException(status_code=422, detail="Invalid group")
     return Channel(value)
 
 
@@ -192,7 +192,7 @@ def _find_email(emails: list[EmailView], raw_id: str | None) -> EmailView:
     try:
         email_id = int(raw_id or "")
     except ValueError:
-        raise HTTPException(status_code=422, detail="email_id không hợp lệ") from None
+        raise HTTPException(status_code=422, detail="Invalid email_id") from None
     for email in emails:
         if email.id == email_id:
             return email
@@ -301,7 +301,7 @@ def _quote_form(conn: Connection[DictRow], detail: ShipmentDetail) -> QuoteForm 
         )
     except Exception as exc:  # noqa: BLE001 - chỉ là mục xem thêm
         logger.warning("Không dựng được form lấy giá: %s", type(exc).__name__)
-        return QuoteForm(missing=["dữ liệu không đọc được (xem log web)"])
+        return QuoteForm(missing=["unreadable data (see the web log)"])
 
 
 def _quotes_view(
@@ -500,7 +500,7 @@ def create_app(
     async def set_gold_label(request: Request, email_id: AttachmentId) -> Response:
         value = await _form_value(request, "party")
         if value is None or (value and value not in _GOLD_VALUES):
-            raise HTTPException(status_code=422, detail="Nhóm không hợp lệ")
+            raise HTTPException(status_code=422, detail="Invalid group")
         with pool.connection() as conn:
             try:
                 GoldRepository(conn).set_label(email_id, Channel(value) if value else None)
@@ -530,7 +530,7 @@ def create_app(
     async def set_gold_holdout(request: Request, code: str) -> RedirectResponse:
         value = await _form_value(request, "holdout")
         if value not in ("1", "0"):
-            raise HTTPException(status_code=422, detail="holdout phải là 1 hoặc 0")
+            raise HTTPException(status_code=422, detail="holdout must be 1 or 0")
         with pool.connection() as conn:
             try:
                 GoldRepository(conn).set_holdout(code, value == "1")
@@ -541,7 +541,7 @@ def create_app(
     def parties_unwritable(error: OSError) -> HTTPException:
         return HTTPException(
             status_code=503,
-            detail=f"Không ghi được file bảng tra {parties_path()}: {error.strerror}",
+            detail=f"Could not write the lookup table file {parties_path()}: {error.strerror}",
         )
 
     def load_shipment(conn: Connection[DictRow], code: str) -> ShipmentDetail:
@@ -560,7 +560,7 @@ def create_app(
             party = gold.get_labels(detail.code).get(email.id)
             holdout = gold.is_holdout(detail.code)
         if party is None:
-            raise HTTPException(status_code=409, detail="Email chưa có nhãn")
+            raise HTTPException(status_code=409, detail="Email has no label yet")
         if holdout:
             return JSONResponse({"status": "blocked", "entries": []})
         unknown = group_email(email, load_party_directory()).unknown_addresses
@@ -590,10 +590,10 @@ def create_app(
             raise HTTPException(status_code=422, detail=str(error)) from None
         in_email = {a.strip().lower() for a in (email.from_addr, *email.to_addrs, *email.cc_addrs)}
         if (address or "").strip().lower() not in in_email:
-            raise HTTPException(status_code=422, detail="Địa chỉ không có trong email này")
+            raise HTTPException(status_code=422, detail="Address is not in this email")
         if holdout:
             raise HTTPException(
-                status_code=409, detail="Shipment giữ riêng: không thêm vào bảng tra"
+                status_code=409, detail="Held-out shipment: not added to the lookup table"
             )
         try:
             add_party_entry(entry, note=f"{date.today():%Y-%m-%d} {detail.code}")
@@ -609,7 +609,7 @@ def create_app(
         value = await _form_value(request, "value")
         party = _party_from_form(await _form_value(request, "party"))
         if kind not in ("domain", "address") or not (value or "").strip():
-            raise HTTPException(status_code=422, detail="kind/value không hợp lệ")
+            raise HTTPException(status_code=422, detail="Invalid kind/value")
         entry = PartyEntry.model_validate({"kind": kind, "value": value, "party": party})
         with pool.connection() as conn:
             load_shipment(conn, code)
@@ -626,7 +626,7 @@ def create_app(
         kind: str = Query(default="", max_length=32),
     ) -> Response:
         if kind and kind not in KIND_LABELS:
-            raise HTTPException(status_code=422, detail="Loại email không hợp lệ")
+            raise HTTPException(status_code=422, detail="Invalid email type")
         with pool.connection() as conn:
             repo = ShipmentRepository(conn)
             unassigned = repo.list_unassigned(q, UNASSIGNED_LIMIT)
@@ -694,14 +694,16 @@ def create_app(
         try:
             ship_date = date.fromisoformat(day or "")
         except ValueError:
-            raise HTTPException(status_code=422, detail="Ngày lấy không hợp lệ") from None
+            raise HTTPException(status_code=422, detail="Invalid pickup date") from None
         if stackable not in ("yes", "no") or chosen_class not in FREIGHT_CLASSES:
-            raise HTTPException(status_code=422, detail="Chọn class và xếp chồng")
+            raise HTTPException(status_code=422, detail="Select class and stackable")
         with pool.connection() as conn:
             detail = load_shipment(conn, code)
             draft = _quote_draft(conn, detail)
             if draft is None or draft.missing:
-                raise HTTPException(status_code=422, detail="Chưa đủ thông tin để hỏi giá")
+                raise HTTPException(
+                    status_code=422, detail="Not enough information to request quotes"
+                )
             QuoteRequestRepository(conn).request(
                 draft.request(ship_date, stackable == "yes", chosen_class)
             )

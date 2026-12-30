@@ -248,7 +248,7 @@ In prompt sẽ gửi cho model của email `#N` (mặc định: mọi email code
 email lùi (mặc định 0). Không gọi model, không cần khóa Claude. Đây là cách người dùng kiểm tra input
 trước khi tốn tiền chạy model.
 
-### 7.2 `falcon parties llm-eval [CODE] [--split all|dev|holdout] [--model opus] [--limit N]`
+### 7.2 `falcon parties llm-eval [CODE] [--split all|dev|holdout] [--model haiku] [--limit N]`
 
 Với mỗi email có nhãn gold (theo `--split`, giống `parties eval`), chạy `classify_email`, rồi in:
 

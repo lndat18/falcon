@@ -195,9 +195,10 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
             state.failed.append((code, error))
 
     async def fake_extract(
-        data: PickupInput, model: str = "opus", call: object = None
+        data: PickupInput, model: str | None = None, call: object = None
     ) -> PickupInfo:
-        return await extract_pickup(data, model, call=state.call)
+        # Ép một model để số lượt gọi giả cố định; định tuyến đã có test ở tests/agent.
+        return await extract_pickup(data, model or "sonnet", call=state.call)
 
     monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@localhost/db")
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
@@ -229,12 +230,12 @@ def test_extract_prints_sources_and_saves(env: Env) -> None:
         assert expected in result.output
     (saved,) = env.saved
     assert saved["code"].upper() == "AE-10001"
-    assert saved["model"] == "opus"
+    assert saved["model"] == "sonnet"
     assert saved["prompt_version"]
     assert saved["info"].zip_code.filename == "packing.pdf"
     assert saved["info"].city.email_id == 7
     assert saved["info"].skipped_files == ["notes.docx"]
-    assert env.calls[0] == ([], "opus")
+    assert env.calls[0] == ([], "sonnet")
     assert env.calls[1][0] == [Document(filename="packing.pdf", data=b"%PDF-fake")]
 
 
@@ -333,7 +334,7 @@ def test_run_processes_all_requests_then_exits(queued: Env) -> None:
     result = run_queue()
     assert result.exit_code == 0, result.output
     assert [s["code"] for s in queued.saved] == ["AE-10001", "AE-10002"]
-    assert [s["model"] for s in queued.saved] == ["opus", "opus"]
+    assert [s["model"] for s in queued.saved] == ["sonnet", "sonnet"]
     assert all(s["prompt_version"] for s in queued.saved)
     assert queued.finished == ["AE-10001", "AE-10002"]
     assert (queued.failed, queued.queue) == ([], [])
@@ -379,7 +380,7 @@ def test_run_model_error_fails_request_and_continues(queued: Env) -> None:
     queued.responses = [ValueError("SECRET-BODY"), _body_reply()]
     result = run_queue()
     assert result.exit_code == 0, result.output
-    assert queued.failed == [("AE-10001", "Không trích xuất được AE-10001: ValueError")]
+    assert queued.failed == [("AE-10001", "Could not extract AE-10001: ValueError")]
     assert [s["code"] for s in queued.saved] == ["AE-10002"]
     assert queued.finished == ["AE-10002"]
 

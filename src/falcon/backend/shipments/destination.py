@@ -29,11 +29,11 @@ class Destination(BaseModel):
     def problem(self) -> str:
         """Vì sao chưa ra được kho; rỗng nếu đã có."""
         if self.source_number is None:
-            return "Không email agency nào có bảng báo giá, cần bạn cho biết sân bay đi."
+            return "No agency email has a rate table; please tell me the departure airport."
         if len(self.airports) > 1:
-            return "Báo giá có nhiều sân bay, cần bạn chọn."
+            return "The rate table lists several airports; please choose one."
         if not self.warehouses:
-            return f"Bảng kho chưa có kho cho {self.airports[0]}."
+            return f"No warehouse in the warehouse table for {self.airports[0]}."
         return ""
 
 

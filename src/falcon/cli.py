@@ -61,9 +61,6 @@ from falcon.agent.cleaning.signature_llm import (
 )
 from falcon.agent.extraction.digest_store import digest_path, relabel_digests
 from falcon.agent.extraction.pickup import (
-    DEFAULT_MODEL as PICKUP_MODEL,
-)
-from falcon.agent.extraction.pickup import (
     PROMPT_VERSION as PICKUP_PROMPT_VERSION,
 )
 from falcon.agent.extraction.pickup import (
@@ -74,7 +71,6 @@ from falcon.agent.extraction.pickup import (
     guide_version,
 )
 from falcon.agent.extraction.thread_builder import build_extraction_input
-from falcon.agent.quoting.fallback import FALLBACK_MODEL
 from falcon.agent.quoting.runner import Browser, run_request
 from falcon.agent.tracing import for_shipment
 from falcon.backend import (
@@ -138,7 +134,7 @@ app.add_typer(classify_app, name="classify")
 clean_app = typer.Typer(help="Làm sạch email.", no_args_is_help=True)
 app.add_typer(clean_app, name="clean")
 rubric_app = typer.Typer(
-    help="Rubric phân loại: Opus đúc kết từ nhãn dev, Haiku áp dụng.", no_args_is_help=True
+    help="Rubric phân loại: Sonnet đúc kết từ nhãn dev, Haiku áp dụng.", no_args_is_help=True
 )
 app.add_typer(rubric_app, name="rubric")
 pickup_app = typer.Typer(help="Thông tin để book trucker.", no_args_is_help=True)
@@ -240,7 +236,9 @@ def quotes_import(
 def quotes_run(
     loop: Annotated[bool, typer.Option("--loop", help="Chờ yêu cầu mới, hỏi mỗi 5 giây.")] = False,
     minimize: Annotated[bool, typer.Option("--minimize", help="Thu nhỏ cửa sổ Chrome.")] = False,
-    model: Annotated[str, typer.Option("--model", help="Model dự phòng.")] = FALLBACK_MODEL,
+    model: Annotated[
+        str | None, typer.Option("--model", help="Ép model dự phòng; bỏ trống: Haiku rồi Sonnet.")
+    ] = None,
 ) -> None:
     """Lấy giá trên web cho các yêu cầu bấm từ app (quoting_spec.md). Chạy ngoài Docker.
 
@@ -275,7 +273,7 @@ def quotes_run(
 
 
 def _process_quote_requests(
-    browser: Browser, database_url: str, data_dir: Path, model: str, *, minimize: bool
+    browser: Browser, database_url: str, data_dir: Path, model: str | None, *, minimize: bool
 ) -> None:
     """Làm lần lượt cho đến khi hết yêu cầu đang chờ."""
     while True:
@@ -629,7 +627,7 @@ def parties_llm_eval(
     split: Annotated[
         EvalSplit, typer.Option("--split", help="all | dev | holdout; bỏ qua khi có CODE.")
     ] = EvalSplit.ALL,
-    model: Annotated[str, typer.Option("--model", help="Model gọi qua Claude.")] = "opus",
+    model: Annotated[str, typer.Option("--model", help="Model gọi qua Claude.")] = "haiku",
     limit: Annotated[
         int, typer.Option("--limit", min=0, help="Số email tối đa; 0 = không giới hạn.")
     ] = 50,
@@ -845,7 +843,7 @@ def _read_errors_file(path: Path, from_version: str) -> list[EvalItem]:
     if payload.get("split") != EvalSplit.DEV.value:
         _fail(
             f"File lỗi chạy trên split {payload.get('split')!r}, chỉ nhận `dev`:"
-            " số trên giữ riêng không được đưa ngược cho Opus."
+            " số trên giữ riêng không được đưa ngược cho Sonnet."
         )
     items = [EvalItem.model_validate(raw) for raw in payload.get("items", [])]
     versions = {payload.get("rubric_version")} | {i.result.rubric_version for i in items}
@@ -893,7 +891,7 @@ def rubric_distill(
         DEFAULT_DISTILL_MODEL
     ),
 ) -> None:
-    """Opus đọc email dev có nhãn, viết rubric version mới và đề xuất domain.
+    """Sonnet đọc email dev có nhãn, viết rubric version mới và đề xuất domain.
 
     Gửi nội dung email dev cho Claude (được phép theo CLAUDE.md); email giữ riêng không được gửi.
     Ghi `vNNN.md` và `vNNN.domains.json` vào `<DATA_DIR>/rubrics/classification/`; không in nội
@@ -1000,7 +998,7 @@ def _ask_yns(question: str) -> str:
 
 @rubric_app.command("domains")
 def rubric_domains(version: str = typer.Argument(..., help="Version rubric, ví dụ v001.")) -> None:
-    """Duyệt từng đề xuất domain của Opus.
+    """Duyệt từng đề xuất domain của Sonnet.
 
     Trả lời `y` để thêm vào bảng tra, `n` để bỏ mục này, `s` để bỏ qua các mục còn lại.
     """
@@ -1196,7 +1194,9 @@ def _cleaned_texts(conn: Connection[DictRow], emails: list[EmailView]) -> dict[i
 @pickup_app.command("extract")
 def pickup_extract(
     code: str = typer.Argument(..., help="Mã shipment."),
-    model: Annotated[str, typer.Option("--model", help="Model gọi qua Claude.")] = PICKUP_MODEL,
+    model: Annotated[
+        str | None, typer.Option("--model", help="Ép một model; bỏ trống thì chọn theo độ khó.")
+    ] = None,
 ) -> None:
     """Trích xuất kiện hàng và địa chỉ lấy hàng từ email shipper, lưu vào PostgreSQL.
 
@@ -1211,7 +1211,7 @@ def pickup_extract(
             info = asyncio.run(extract_pickup(data, model))
         except RuntimeError as exc:
             _fail(str(exc))
-        _save_pickup(database, data.code, info, model)
+        _save_pickup(database, data.code, info)
         typer.echo(format_pickup(info, data.email_ids))
 
 
@@ -1243,12 +1243,12 @@ def _build_pickup(
     )
 
 
-def _save_pickup(database: DatabaseConfig, code: str, info: PickupInfo, model: str) -> None:
+def _save_pickup(database: DatabaseConfig, code: str, info: PickupInfo) -> None:
     with make_dict_connection(database.database_url) as conn:
         PickupRepository(conn).save_result(
             code,
             info,
-            model=model,
+            model="+".join(info.models),
             prompt_version=PICKUP_PROMPT_VERSION,
             guide_version=guide_version(),
         )
@@ -1294,7 +1294,9 @@ def _format_destination(code: str, result: Destination) -> str:
 @pickup_app.command("run")
 def pickup_run(
     loop: Annotated[bool, typer.Option("--loop", help="Chờ yêu cầu mới, hỏi mỗi 5 giây.")] = False,
-    model: Annotated[str, typer.Option("--model", help="Model gọi qua Claude.")] = PICKUP_MODEL,
+    model: Annotated[
+        str | None, typer.Option("--model", help="Ép một model; bỏ trống thì chọn theo độ khó.")
+    ] = None,
 ) -> None:
     """Xử lý các yêu cầu trích xuất bấm từ web (service `extract`).
 
@@ -1319,7 +1321,7 @@ def pickup_run(
         time.sleep(_PICKUP_POLL_SECONDS)
 
 
-def _process_pickup_requests(database: DatabaseConfig, data_dir: Path, model: str) -> None:
+def _process_pickup_requests(database: DatabaseConfig, data_dir: Path, model: str | None) -> None:
     """Làm lần lượt cho đến khi hết yêu cầu đang chờ."""
     while True:
         with make_dict_connection(database.database_url) as conn:
@@ -1340,7 +1342,7 @@ def _process_pickup_requests(database: DatabaseConfig, data_dir: Path, model: st
 
 
 def _run_pickup_request(
-    database: DatabaseConfig, data_dir: Path, code: str, model: str
+    database: DatabaseConfig, data_dir: Path, code: str, model: str | None
 ) -> str | None:
     """Trích xuất và lưu một shipment; trả thông báo lỗi để hiện trên web, `None` nếu xong."""
     with make_dict_connection(database.database_url) as conn:
@@ -1354,7 +1356,7 @@ def _run_pickup_request(
         info = asyncio.run(extract_pickup(data, model))
     except RuntimeError as exc:  # thông báo của `extract_pickup` chỉ có mã và loại lỗi
         return str(exc)
-    _save_pickup(database, data.code, info, model)
+    _save_pickup(database, data.code, info)
     return None
 
 
