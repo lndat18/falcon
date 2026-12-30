@@ -97,7 +97,7 @@ class ShipRite(Portal):
 
     def quote(self, page: Page, request: QuoteRequest) -> list[QuoteOption]:
         """Điền Quick Quote, bấm GET A QUOTE."""
-        step = "ngày và ZIP"
+        step = self.report("ngày và ZIP")
         try:
             top = page.locator("app-quick-quote input:visible, app-quick-quote select:visible")
             top.nth(1).fill(request.ship_date.strftime(self.date_format))
@@ -105,7 +105,7 @@ class ShipRite(Portal):
                 top.nth(index).press_sequentially(zip_code, delay=80)
                 top.nth(index).press("Tab")
                 page.wait_for_timeout(2000)
-            step = "kiện hàng"
+            step = self.report("kiện hàng")
             # Thứ tự cột: Weight, Class, Cube, Handling Unit, Qty, L, W, H, Product.
             row = page.locator(".productLineRow").first.locator("input, select")
             row.nth(0).fill(number(request.total_weight_lb))
@@ -117,7 +117,7 @@ class ShipRite(Portal):
                 row.nth(index).fill(number(value))
             row.nth(8).fill(request.description)
             row.nth(8).press("Tab")
-            step = "lấy giá"
+            step = self.report("lấy giá")
             button = page.locator("div.btn-filled:has-text('GET A QUOTE'):not(.inactive)")
             button.last.click()
             page.wait_for_url(re.compile("quick-quote-display"), timeout=90_000)

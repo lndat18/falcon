@@ -36,9 +36,10 @@
     <option value="no"{% if f.stackable is false %} selected{% endif %}>Không</option>
   </select></label>
   <button type="submit"{% if f.status in ("pending", "running") %} disabled{% endif %}>Lấy giá</button>
+  <button type="button" id="progress-open" aria-haspopup="dialog" aria-controls="progress-dialog">Tiến trình{% if f.status in ("pending", "running") %}: {{ "đang chờ" if f.status == "pending" else "đang chạy" }}{% endif %} ↗</button>
 </form>
 <p role="status">
-  {%- if f.status == "pending" %}Đang chờ chương trình lấy giá (./run.sh quotes)…
+  {%- if f.status == "pending" %}Đang chờ chương trình lấy giá (chưa chạy thì ./run.sh build)…
   {%- elif f.status == "running" %}Đang lấy giá, mất vài phút…
   {%- elif f.status == "failed" %}Lỗi: {{ f.error }}
   {%- endif %}</p>

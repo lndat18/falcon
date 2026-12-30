@@ -43,6 +43,7 @@ from falcon.backend.shipments.parties_edit import (
     remove_party_entry,
 )
 from falcon.backend.shipments.pickup import PickupRepository
+from falcon.backend.shipments.quote_progress import live_frame, progress_shot, read_progress
 from falcon.backend.shipments.quote_requests import (
     QuoteDraft,
     QuoteRequestRepository,
@@ -690,6 +691,41 @@ def create_app(
                 draft.request(ship_date, stackable == "yes", chosen_class)
             )
             return pickup_fragment(request, conn, detail)
+
+    @app.get("/shipments/{code}/quote-progress", response_class=HTMLResponse)
+    def show_quote_progress(request: Request, code: str) -> HTMLResponse:
+        with pool.connection() as conn:
+            detail = load_shipment(conn, code)
+            job = QuoteRequestRepository(conn).get(detail.code)
+        status = "idle" if job is None else job.status
+        # Đang chờ chạy thì các bước còn lại là của lần trước.
+        steps = [] if status == "pending" else read_progress(data_dir, detail.code)
+        context = {
+            "shipment": detail,
+            "status": status,
+            "steps": steps,
+            "latest": next((s for s in reversed(steps) if s.shot), None),
+        }
+        return templates.TemplateResponse(request, "_quote_progress.html", context)
+
+    @app.get("/shipments/{code}/quote-live")
+    def quote_live(code: str) -> Response:
+        with pool.connection() as conn:
+            detail = load_shipment(conn, code)
+        image = live_frame(data_dir, detail.code)
+        headers = {"Cache-Control": "no-store"}
+        if image is None:
+            return Response(status_code=204, headers=headers)
+        return Response(image, media_type="image/jpeg", headers=headers)
+
+    @app.get("/shipments/{code}/quote-progress/{name}")
+    def quote_progress_shot(code: str, name: str) -> FileResponse:
+        with pool.connection() as conn:
+            detail = load_shipment(conn, code)
+        path = progress_shot(data_dir, detail.code, name)
+        if path is None:
+            raise HTTPException(404)
+        return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @app.get("/shipments/{code}/quote-shots/{name}")
     def quote_shot(code: str, name: str) -> FileResponse:

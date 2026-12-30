@@ -3,6 +3,7 @@
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -112,7 +113,12 @@ def _decide(prompt: str, model: str) -> Action:
 
 
 def finish_with_agent(
-    page: Page, portal: Portal, request: QuoteRequest, failed_step: str, model: str
+    page: Page,
+    portal: Portal,
+    request: QuoteRequest,
+    failed_step: str,
+    model: str,
+    report: Callable[[str], None] = lambda text: None,
 ) -> list[QuoteOption]:
     """Làm tiếp từ trang đang mở; chỉ trả các giá thấy đúng trên trang."""
     values = field_values(portal, request)
@@ -141,6 +147,7 @@ def finish_with_agent(
             },
             ensure_ascii=False,
         )
+        report("đang xem trang để chọn thao tác")
         action = _decide(prompt, model)
         if action.action == "done":
             if options := portal.read_results(page, payloads):
@@ -160,6 +167,7 @@ def finish_with_agent(
         if action.action == "give_up":
             raise StepFailed(failed_step)
         history.append(_perform(page, action, elements, values))
+        report(history[-1])
     raise StepFailed("agent quá số thao tác")
 
 

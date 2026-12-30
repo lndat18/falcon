@@ -2,16 +2,26 @@
 
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
 from falcon.agent.quoting.guard import may_click, seen_on_page
+from falcon.agent.quoting.runner import Browser, _capture, _stream
 from falcon.backend.portals.base import freight_class
 from falcon.backend.portals.exfreight import parse_rows
 from falcon.backend.portals.myunishippers import parse_offers
-from falcon.backend.portals.shiprite import parse_tokens
+from falcon.backend.portals.shiprite import ShipRite, parse_tokens
 from falcon.backend.shipments.destination import Destination
 from falcon.backend.shipments.pickup import PackageLine, PickupInfo, Sourced
+from falcon.backend.shipments.quote_progress import (
+    add_step,
+    live_frame,
+    progress_shot,
+    read_progress,
+    reset_progress,
+)
 from falcon.backend.shipments.quote_requests import next_business_day, quote_draft
 from falcon.backend.shipments.warehouses import Warehouse
 
@@ -125,3 +135,68 @@ def test_agent_offers_must_be_on_the_page() -> None:
     assert seen_on_page("XPO Logistics (Guaranteed)", "1228.9", page)
     assert not seen_on_page("XPO Logistics", "228.90", page)
     assert not seen_on_page("Estes", "1228.90", page)
+
+
+def test_progress_keeps_order_and_only_serves_recorded_shots(tmp_path: Path) -> None:
+    add_step(tmp_path, "ae-1", "ShipRite", "code", "mở trang")
+    add_step(tmp_path, "AE-1", "ShipRite", "agent", "bấm nút", image=b"jpeg")
+
+    steps = read_progress(tmp_path, "AE-1")
+
+    assert [(s.actor, s.text, s.shot) for s in steps] == [
+        ("code", "mở trang", None),
+        ("agent", "bấm nút", "step-002.jpg"),
+    ]
+    assert progress_shot(tmp_path, "AE-1", "step-002.jpg") is not None
+    assert progress_shot(tmp_path, "AE-1", "progress.json") is None
+    reset_progress(tmp_path, "AE-1")
+    assert read_progress(tmp_path, "AE-1") == []
+
+
+def test_live_frame_is_hidden_until_past_login(tmp_path: Path) -> None:
+    context, page = MagicMock(), MagicMock()
+    page.url = ShipRite.url
+    page.locator.return_value.first.is_visible.return_value = False
+    session = context.new_cdp_session.return_value
+    show_live = _stream(context, page, ShipRite(), tmp_path, "AE-1")
+    frame = session.on.call_args.args[1]
+    event = {"sessionId": 1, "data": "anBlZw=="}
+
+    frame(event)
+    assert live_frame(tmp_path, "AE-1") is None
+    show_live(True)
+    frame(event)
+    assert live_frame(tmp_path, "AE-1") == b"jpeg"
+    show_live(False)
+    assert live_frame(tmp_path, "AE-1") is None
+    show_live(True)
+    page.locator.return_value.first.is_visible.return_value = True
+    frame(event)
+    assert live_frame(tmp_path, "AE-1") is None
+    reset_progress(tmp_path, "AE-1")
+    assert live_frame(tmp_path, "AE-1") is None
+
+
+def test_capture_skips_the_login_page() -> None:
+    page = MagicMock()
+    page.url = ShipRite.url
+    page.locator.return_value.first.is_visible.return_value = True
+
+    assert _capture(ShipRite(), page) is None
+    page.screenshot.assert_not_called()
+
+
+def test_browser_relaunches_after_chrome_is_closed() -> None:
+    launched: list[MagicMock] = []
+
+    def launch() -> MagicMock:
+        launched.append(MagicMock())
+        return launched[-1]
+
+    browser = Browser(launch)
+    first = browser.get()
+    assert browser.get() is first
+
+    first.new_page.side_effect = RuntimeError("closed")
+    assert browser.get() is not first
+    assert len(launched) == 2

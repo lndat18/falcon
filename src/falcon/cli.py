@@ -18,7 +18,7 @@ from typing import Annotated, NamedTuple, NoReturn, cast
 import psycopg
 import typer
 import uvicorn
-from playwright.sync_api import BrowserContext, sync_playwright
+from playwright.sync_api import sync_playwright
 from psycopg import Connection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
@@ -75,7 +75,7 @@ from falcon.agent.extraction.pickup import (
 )
 from falcon.agent.extraction.thread_builder import build_extraction_input
 from falcon.agent.quoting.fallback import FALLBACK_MODEL
-from falcon.agent.quoting.runner import run_request
+from falcon.agent.quoting.runner import Browser, run_request
 from falcon.backend import (
     DatabaseConfig,
     ImapConfig,
@@ -253,26 +253,28 @@ def quotes_run(
                 _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
         with sync_playwright() as playwright:
             # Profile giữ cookie đăng nhập: nằm trong var/ (ngoài git).
-            context = playwright.chromium.launch_persistent_context(
-                "var/browser",
-                channel="chrome",
-                headless=False,  # có web chặn trình duyệt chạy ngầm
-                viewport={"width": 1440, "height": 900},
+            browser = Browser(
+                lambda: playwright.chromium.launch_persistent_context(
+                    "var/browser",
+                    channel="chrome",
+                    headless=False,  # có web chặn trình duyệt chạy ngầm
+                    viewport={"width": 1440, "height": 900},
+                )
             )
             try:
                 while True:
                     _process_quote_requests(
-                        context, database.database_url, data_dir, model, show=show
+                        browser, database.database_url, data_dir, model, show=show
                     )
                     if not loop:
                         return
                     time.sleep(_PICKUP_POLL_SECONDS)
             finally:
-                context.close()
+                browser.close()
 
 
 def _process_quote_requests(
-    context: BrowserContext, database_url: str, data_dir: Path, model: str, *, show: bool
+    browser: Browser, database_url: str, data_dir: Path, model: str, *, show: bool
 ) -> None:
     """Làm lần lượt cho đến khi hết yêu cầu đang chờ."""
     while True:
@@ -281,7 +283,9 @@ def _process_quote_requests(
         if request is None:
             return
         try:
-            error = run_request(context, request, database_url, data_dir, model, minimize=not show)
+            error = run_request(
+                browser.get(), request, database_url, data_dir, model, minimize=not show
+            )
         except Exception as exc:  # noqa: BLE001 - không chép thông điệp: có thể chứa bí mật
             error = f"Không lấy được giá: {type(exc).__name__}"
         with make_dict_connection(database_url) as conn:

@@ -2,6 +2,7 @@
 
 import os
 import re
+from collections.abc import Callable
 from datetime import date
 from typing import TYPE_CHECKING, Any, ClassVar
 from urllib.parse import urlsplit
@@ -103,13 +104,23 @@ class Portal:
     hosts: ClassVar[tuple[str, ...]]  # chỉ nhập mật khẩu và thao tác trên các host này
     date_format: ClassVar[str] = "%m/%d/%Y"
     note: ClassVar[str] = ""
+    # Người chạy gắn vào để ghi tiến trình; mặc định không làm gì.
+    listener: Callable[[str, bool], None] | None = None
+
+    def report(self, text: str, *, shot: bool = True) -> str:
+        """Báo một bước; `shot=False` ở bước đăng nhập (không chụp tài khoản). Trả lại `text`."""
+        if self.listener is not None:
+            self.listener(text, shot)
+        return text
 
     def open(self, page: Page) -> None:
         """Mở trang hỏi giá, đăng nhập nếu web đòi."""
+        self.report("mở trang", shot=False)
         response = page.goto(self.url)
         if response is not None and response.status == 403:
             raise PortalError("web từ chối trình duyệt (403)")
         if self._wait_for_login_or_form(page):
+            self.report("đăng nhập", shot=False)
             self._log_in(page)
             page.goto(self.url)
             if self._wait_for_login_or_form(page):
