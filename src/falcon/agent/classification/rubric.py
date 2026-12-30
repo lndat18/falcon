@@ -1,6 +1,6 @@
 """Rubric phân loại email: định dạng, kiểm tra, lưu và đọc (`rubric_spec.md` mục 3, 4).
 
-Rubric là file markdown có front matter, do Opus viết từ nhãn dev và Haiku đọc khi phân loại. Kiểm
+Rubric là file markdown có front matter, do Sonnet viết từ nhãn dev và Haiku đọc khi phân loại. Kiểm
 tra bằng code trước khi ghi: khuôn mã luật, độ dài và không chứa tên hay domain khách. Mọi hàm trừ
 `next_version`, `save_rubric`, `load_rubric` là hàm thuần. Thông điệp lỗi không chép nội dung email.
 """
@@ -226,7 +226,7 @@ def forbidden_terms(emails: Sequence[EmailView], directory: PartyDirectory) -> s
     `_MIN_NAME_CHARS` ký tự, bỏ từ chung). Loại domain Baylink và domain công cộng.
 
     Args:
-        emails: Email đưa cho Opus (hoặc rộng hơn).
+        emails: Email đưa cho Sonnet (hoặc rộng hơn).
         directory: Bảng tra.
 
     Returns:

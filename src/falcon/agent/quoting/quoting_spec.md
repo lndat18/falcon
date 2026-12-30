@@ -109,7 +109,7 @@ tên hãng từ file logo; logo lạ thì ghi nguyên mã).
 - Giá agent trả về phải thấy đúng nguyên văn (giá và hãng) trên trang, không thì bỏ.
 - Tối đa 20 thao tác mỗi web mỗi lần.
 - Giá do agent lấy được ghi chú "AI lấy"; bước code hỏng được log để sửa adapter.
-- Model: `claude-sonnet-5-6`. Nội dung trang web (có thể gồm thông tin tài khoản) được gửi cho Claude.
+- Model: bắt đầu bằng `haiku`, kẹt lần đầu (thao tác không được, bỏ cuộc, không đọc được giá) thì dùng `claude-sonnet-5-6` cho phần còn lại; `--model` ép một model. Nội dung trang web (có thể gồm thông tin tài khoản) được gửi cho Claude.
 
 ## 7. Thứ tự làm
 

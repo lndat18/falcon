@@ -84,6 +84,7 @@ class PickupInfo(BaseModel):
     conflicts: list[str] = Field(default_factory=list)
     missing: list[str] = Field(default_factory=list)
     skipped_files: list[str] = Field(default_factory=list)
+    models: list[str] = []  # các model đã gọi, theo thứ tự
 
 
 def parse_number(value: str) -> float | None:

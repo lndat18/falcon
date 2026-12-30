@@ -216,7 +216,7 @@ def test_row_marks(client: TestClient) -> None:
 
 
 def test_reader_note_content(client: TestClient) -> None:
-    """Mục 7: khung đọc có nhóm (hoặc "không rõ"), mức chắc, lý do và câu trích."""
+    """Mục 7: khung đọc có nhóm (hoặc "unknown"), mức chắc, lý do và câu trích."""
     notes = {k: " ".join(v) for k, v in _elements(_page(client), "ai-note").items()}
     assert set(notes) == {2, 3, 4, 5}
     for email_id, note in notes.items():
@@ -224,16 +224,16 @@ def test_reader_note_content(client: TestClient) -> None:
         assert f"REASON-{email_id}" in note
         assert f"EVIDENCE-{email_id}" in note
     assert "shipper" in notes[2]
-    assert "chắc" in notes[2]
-    assert "chờ duyệt" not in notes[2]
-    assert "không chắc" not in notes[2]
-    assert "khá chắc" not in notes[2]
+    assert "confident" in notes[2]
+    assert "needs review" not in notes[2]
+    assert "not sure" not in notes[2]
+    assert "fairly confident" not in notes[2]
     assert "agency" in notes[3]
-    assert "khá chắc, chờ duyệt" in notes[3]
+    assert "fairly confident, needs review" in notes[3]
     assert "trucker" in notes[4]
-    assert "không chắc, chờ duyệt" in notes[4]
-    assert "không rõ" in notes[5]
-    assert "không chắc, chờ duyệt" in notes[5]
+    assert "not sure, needs review" in notes[4]
+    assert "unknown" in notes[5]
+    assert "not sure, needs review" in notes[5]
 
 
 def test_reason_and_evidence_are_escaped(client: TestClient) -> None:

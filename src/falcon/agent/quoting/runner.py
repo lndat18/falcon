@@ -75,7 +75,7 @@ def run_request(
     request: QuoteRequest,
     database_url: str,
     data_dir: Path,
-    model: str,
+    model: str | None,
     portals: Sequence[Portal] = PORTALS,
     *,
     minimize: bool = False,
@@ -110,14 +110,14 @@ def run_request(
                     )
                 )
             _save_shots(data_dir, request.shipment, portal, page)
-            report("code", f"xong: {len(options)} giá", True)
-            logger.info("%s %s: %d giá", request.shipment, portal.site, len(options))
+            report("code", f"done: {len(options)} rates", True)
+            logger.info("%s %s: %d rates", request.shipment, portal.site, len(options))
         except PortalError as error:
             errors.append(f"{portal.site}: {error}")
-            report("code", f"lỗi: {error}", not isinstance(error, LoginFailed))
+            report("code", f"error: {error}", not isinstance(error, LoginFailed))
         except Exception as exc:  # noqa: BLE001 - không chép thông điệp: có thể chứa bí mật
-            errors.append(f"{portal.site}: lỗi {type(exc).__name__}")
-            report("code", f"lỗi {type(exc).__name__}", False)
+            errors.append(f"{portal.site}: error {type(exc).__name__}")
+            report("code", f"error {type(exc).__name__}", False)
         finally:
             portal.listener = None
             show_live(False)  # tab để mở cho user xem lại, nhưng thôi chiếu
@@ -221,20 +221,20 @@ def _quote_one(  # type: ignore[no-untyped-def]
     page,
     portal: Portal,
     request: QuoteRequest,
-    model: str,
+    model: str | None,
     report: Callable[[Actor, str, bool], None],
 ) -> tuple[list[QuoteOption], str]:
     try:
         portal.open(page)
         options = portal.quote(page, request)
         if not options:
-            raise StepFailed("đọc giá")
+            raise StepFailed("read rates")
         return options, portal.note
     except StepFailed as failed:
         if not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
             raise
         logger.warning("%s: %s, gọi agent", portal.site, failed)
-        report("code", f"kẹt ở bước {failed.step}, chuyển cho Agent", True)
+        report("code", f"stuck at step {failed.step}, handing over to Agent", True)
         with for_shipment(request.shipment):
             options = finish_with_agent(
                 page,

@@ -273,7 +273,7 @@ def test_distill_writes_rubric_and_domains_file(env: Env) -> None:
     assert result.exit_code == 0, result.output
     assert "v001" in result.output
     assert "BODY-MARK-XYZ" not in result.output
-    assert env.models == ["opus"]
+    assert env.models == ["sonnet"]
     rubric = env.rubrics / "v001.md"
     assert _meta_line(rubric, "version") == "v001"
     assert _meta_line(rubric, "dev_shipments") == "2"

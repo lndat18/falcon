@@ -221,7 +221,7 @@ Hành vi:
 
 `distill_with_claude` là `distill_fn` thật, khóa phiên như `classify_with_claude`: `tools=[]`,
 `setting_sources=[]`, `max_turns=3` (như spec v3 mục 6), `cwd` tạm rỗng, `output_format` json_schema của `DistillOutput`.
-Mặc định model `opus`.
+Mặc định model `sonnet` (đổi từ `opus` ngày 2026-12-30; các số đo và quyết định ghi "Opus" bên dưới giữ nguyên).
 
 Cỡ input: 175 email dev ≈ 57k token (spike 001), vừa một lần gọi.
 
@@ -264,7 +264,7 @@ async def classify_email(..., rubric: Rubric | None = None) -> EmailClassificati
 
 ## 7. Đo
 
-`falcon parties llm-eval [CODE] [--split ...] [--model opus] [--limit N] [--rubric vNNN]`
+`falcon parties llm-eval [CODE] [--split ...] [--model haiku] [--limit N] [--rubric vNNN]`
 
 - `--rubric` nạp `<DATA_DIR>/rubrics/classification/vNNN.md`; thiếu file thì báo lỗi rõ và thoát.
 - Báo cáo thêm (khi có rubric): với mỗi mã luật, số email dẫn luật đó và số đúng. Thêm số email có
@@ -284,7 +284,7 @@ Các lần đo cần có trên **giữ riêng** (`--split holdout --limit 0`), �
 ## 8. Lệnh
 
 ```
-falcon rubric distill [--from vNNN] [--errors FILE] [--model opus]
+falcon rubric distill [--from vNNN] [--errors FILE] [--model sonnet]
 falcon rubric check vNNN
 falcon rubric domains vNNN
 ```

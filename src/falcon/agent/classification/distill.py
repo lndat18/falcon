@@ -1,4 +1,4 @@
-"""Opus đúc kết rubric từ email dev đã có nhãn (`rubric_spec.md` mục 5).
+"""Sonnet đúc kết rubric từ email dev đã có nhãn (`rubric_spec.md` mục 5).
 
 `build_dev_set`, `render_distill_prompt` là hàm thuần; `distill_rubric` thuần trừ lời gọi
 `distill_fn` (test thay bằng hàm giả). `distill_with_claude` là `distill_fn` thật, khóa phiên như
@@ -34,7 +34,7 @@ from falcon.backend.shipments.parties import (
     group_email,
 )
 
-DEFAULT_DISTILL_MODEL = "opus"
+DEFAULT_DISTILL_MODEL = "sonnet"
 
 DISTILL_SYSTEM_PROMPT = """\
 Bạn là chuyên gia vận hành air freight. Bạn đọc các email đã được người duyệt gán nhóm và viết ra
@@ -106,7 +106,7 @@ class DistillOutput(BaseModel):
 
 
 class DevEmail(BaseModel):
-    """Một email dev có nhãn đưa cho Opus."""
+    """Một email dev có nhãn đưa cho Sonnet."""
 
     ref: str  # "dev 3#12"
     block: str  # khối email khuôn v3, role="current"
@@ -140,7 +140,7 @@ def build_dev_set(
     directory: PartyDirectory,
     signatures: Mapping[str, SignatureFields] | None = None,
 ) -> list[DevEmail]:
-    """Dựng bộ email dev có nhãn cho Opus.
+    """Dựng bộ email dev có nhãn cho Sonnet.
 
     Shipment sắp theo mã, `k` từ 1; `#n` là số thứ tự email trong shipment như trên web. Email chung
     nhiều shipment chỉ tính ở shipment mã nhỏ nhất, như `parties llm-eval`.
@@ -156,7 +156,7 @@ def build_dev_set(
         Email dev theo thứ tự `(k, n)`.
 
     Raises:
-        ValueError: Một email có nhãn sắp đưa cho Opus nằm trong `holdout_email_ids`.
+        ValueError: Một email có nhãn sắp đưa cho Sonnet nằm trong `holdout_email_ids`.
 
     """
     dev: list[DevEmail] = []
@@ -167,7 +167,7 @@ def build_dev_set(
             if email.id not in labels or email.id in seen:
                 continue
             if email.id in holdout_email_ids:
-                raise ValueError(f"Email {email.id} thuộc shipment giữ riêng, không đưa cho Opus")
+                raise ValueError(f"Email {email.id} thuộc shipment giữ riêng, không đưa cho Sonnet")
             seen.add(email.id)
             block = blocks[email.id]
             dev.append(
@@ -274,7 +274,7 @@ async def distill_with_claude(
 
     Args:
         prompt_text: Kết quả `render_distill_prompt`.
-        model: Alias hoặc model id; mặc định `opus`.
+        model: Alias hoặc model id; mặc định `sonnet`.
 
     Returns:
         Kết quả theo schema `DistillOutput`.

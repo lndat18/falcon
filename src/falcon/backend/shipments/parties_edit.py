@@ -64,7 +64,7 @@ class AlreadyKnownError(PartyEditError):
 
     def __init__(self, existing: Channel) -> None:
         """Ghi lại nhóm đang giữ khóa."""
-        super().__init__(f"đã có nhóm {existing.value}")
+        super().__init__(f"already in group {existing.value}")
         self.existing = existing
 
 
@@ -113,10 +113,10 @@ def entry_for(address: str, party: Channel) -> PartyEntry:
     lowered = address.strip().lower()
     match = _ADDRESS.match(lowered)
     if match is None:
-        raise InvalidEntryError(f"Địa chỉ không hợp lệ: {address!r}")
+        raise InvalidEntryError(f"Invalid address: {address!r}")
     domain = match.group(1)
     if any(domain == known or domain.endswith(f".{known}") for known in INTERNAL_DOMAINS):
-        raise InvalidEntryError("Domain của Baylink không thêm vào bảng tra")
+        raise InvalidEntryError("Baylink domains are not added to the lookup table")
     if domain in PUBLIC_EMAIL_DOMAINS:
         return PartyEntry(kind="address", value=lowered, party=party)
     return PartyEntry(kind="domain", value=domain, party=party)

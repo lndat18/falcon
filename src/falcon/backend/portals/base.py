@@ -68,8 +68,8 @@ class QuoteRequest(BaseModel):
         return (
             f"{self.quantity} {self.packaging} {size} in, {number(self.total_weight_lb)} lb, "
             f"class {self.freight_class}, ZIP {self.origin_zip} → {self.dest_zip}, "
-            f"{'xếp chồng được' if self.stackable else 'không xếp chồng'}, "
-            "không hàng nguy hiểm, không dịch vụ thêm"
+            f"{'stackable' if self.stackable else 'not stackable'}, "
+            "no hazmat, no accessorials"
         )
 
 
@@ -91,7 +91,7 @@ class StepFailed(PortalError):
 
     def __init__(self, step: str) -> None:
         """`step`: tên bước bị kẹt."""
-        super().__init__(f"kẹt ở bước {step}")
+        super().__init__(f"stuck at step {step}")
         self.step = step
 
 
@@ -115,16 +115,16 @@ class Portal:
 
     def open(self, page: Page) -> None:
         """Mở trang hỏi giá, đăng nhập nếu web đòi."""
-        self.report("mở trang", shot=False)
+        self.report("open page", shot=False)
         response = page.goto(self.url)
         if response is not None and response.status == 403:
-            raise PortalError("web từ chối trình duyệt (403)")
+            raise PortalError("site rejected the browser (403)")
         if self._wait_for_login_or_form(page):
-            self.report("đăng nhập", shot=False)
+            self.report("sign in", shot=False)
             self._log_in(page)
             page.goto(self.url)
             if self._wait_for_login_or_form(page):
-                raise LoginFailed("đăng nhập không được, kiểm tên và mật khẩu trong .env")
+                raise LoginFailed("sign-in failed, check the username and password in .env")
 
     def _wait_for_login_or_form(self, page: Page) -> bool:
         """Chờ một trong hai trang; trả `True` nếu là trang đăng nhập."""
@@ -133,7 +133,7 @@ class Portal:
             login.or_(form).first.wait_for(timeout=45_000)
             return bool(login.first.is_visible())
         except Exception:  # noqa: BLE001 - lỗi Playwright đổi thành tên bước
-            raise StepFailed("mở trang") from None
+            raise StepFailed("open page") from None
 
     login_marker: ClassVar[str]
     result_api: ClassVar[str] = ""  # đường dẫn JSON chứa giá, nếu web có
@@ -144,13 +144,13 @@ class Portal:
         names = (f"{self.env_prefix}_USER", f"{self.env_prefix}_PASSWORD")
         user, password = (os.environ.get(name, "") for name in names)
         if not user or not password:
-            raise LoginFailed(f"thiếu {' hoặc '.join(names)} trong .env")
+            raise LoginFailed(f"missing {' or '.join(names)} in .env")
         return user, password
 
     def check_host(self, page: Page) -> None:
         """Chặn việc nhập liệu khi trang đã rời khỏi web này."""
         if urlsplit(page.url).hostname not in self.hosts:
-            raise LoginFailed("trang chuyển sang tên miền lạ, dừng")
+            raise LoginFailed("page moved to an unknown domain, stopped")
 
     def _log_in(self, page: Page) -> None:
         user, password = self.credentials()
@@ -160,7 +160,7 @@ class Portal:
         except PortalError:
             raise
         except Exception:  # noqa: BLE001 - thông điệp Playwright chứa giá trị đã điền (mật khẩu)
-            raise LoginFailed("không đăng nhập được (web đổi hoặc đòi xác minh)") from None
+            raise LoginFailed("could not sign in (site changed or asks for verification)") from None
 
     def submit_login(self, page: Page, user: str, password: str) -> None:
         """Điền và gửi form đăng nhập, chờ rời trang đăng nhập."""
@@ -183,5 +183,5 @@ def parse_price(text: str) -> str:
     """`$1,241.88` → `1241.88`."""
     match = re.search(r"\$\s*([\d,]+(?:\.\d+)?)", text)
     if match is None:
-        raise StepFailed("đọc giá")
+        raise StepFailed("read rates")
     return match.group(1).replace(",", "")

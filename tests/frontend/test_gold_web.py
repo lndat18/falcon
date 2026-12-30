@@ -195,10 +195,10 @@ def test_holdout_missing_shipment_is_404(client: TestClient) -> None:
 def test_detail_shows_controls_and_progress(client: TestClient) -> None:
     FakeGold.labels = {1: Channel.AGENCY}
     text = client.get(f"/shipments/{CODE}").text
-    assert "Đã duyệt 1/2" in text
-    assert "Đúng hết" in text
-    assert "Giữ riêng" in text
-    assert "(chưa duyệt)" in text
+    assert "Reviewed 1/2" in text
+    assert "All correct" in text
+    assert "Hold out" in text
+    assert "(not reviewed)" in text
     for party in PARTIES:
         assert f'value="{party}"' in text
     assert "/gold" in text

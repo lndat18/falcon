@@ -4,14 +4,14 @@
 <dd>
   {%- if f.value is none %}—
   {%- else %}{{ f.value }}
-    {% if f.filename is not none %}<span class="muted">{{ f.filename }} (từ chứng từ)</span>
-    {%- elif f.number is not none %}<a href="#email-{{ f.email_id }}">#{{ f.number }}</a>{% if not f.verified %} <span class="muted">chưa đối chiếu</span>{% endif %}{% if f.from_signature %} <span class="muted">từ chữ ký, cần bạn xác nhận</span>{% endif %}
-    {%- elif f.from_email %}<span class="muted">không rõ nguồn</span>{% endif %}
+    {% if f.filename is not none %}<span class="muted">{{ f.filename }} (from document)</span>
+    {%- elif f.number is not none %}<a href="#email-{{ f.email_id }}">#{{ f.number }}</a>{% if not f.verified %} <span class="muted">unverified</span>{% endif %}{% if f.from_signature %} <span class="muted">from signature, please confirm</span>{% endif %}
+    {%- elif f.from_email %}<span class="muted">unknown source</span>{% endif %}
   {%- endif %}</dd>
 {% endmacro %}
 {% macro destination(d) %}
-<h3>Giao tới</h3>
-{% if not d %}<p class="muted">Không tra được kho giao hàng.</p>
+<h3>Deliver to</h3>
+{% if not d %}<p class="muted">Could not look up the delivery warehouse.</p>
 {% else %}
 {% if d.airport %}<dl>{{ row(d.airport) }}{% for fields in d.warehouses %}{% for f in fields %}{{ row(f) }}{% endfor %}{% endfor %}</dl>{% endif %}
 {% if d.problem %}<p class="muted">{{ d.problem }}</p>{% endif %}
@@ -19,45 +19,45 @@
 {% endmacro %}
 {% macro quote_table(rows) %}
 <table>
-  <thead><tr><th>Web</th><th>Hãng</th><th class="num">Giá</th><th class="num">Số ngày đi</th></tr></thead>
-  <tbody>{% for r in rows %}<tr><td>{{ r.site }}</td><td>{{ r.carrier }}{% if r.recommended %} <span class="muted">gợi ý</span>{% endif %}</td><td class="num">{{ r.price }}</td><td class="num">{{ r.transit_days if r.transit_days is not none else "—" }}</td></tr>{% endfor %}</tbody>
+  <thead><tr><th>Site</th><th>Carrier</th><th class="num">Price</th><th class="num">Transit days</th></tr></thead>
+  <tbody>{% for r in rows %}<tr><td>{{ r.site }}</td><td>{{ r.carrier }}{% if r.recommended %} <span class="muted">suggested</span>{% endif %}</td><td class="num">{{ r.price }}</td><td class="num">{{ r.transit_days if r.transit_days is not none else "—" }}</td></tr>{% endfor %}</tbody>
 </table>
 {% endmacro %}
 {% macro quote_form(f) %}
 {% if f %}
-{% if f.missing %}<p class="muted">Chưa lấy giá được, còn thiếu: {{ f.missing | join(", ") }}.</p>
+{% if f.missing %}<p class="muted">Can't get quotes yet, missing: {{ f.missing | join(", ") }}.</p>
 {% else %}
 <form id="quote-form" method="post" action="/shipments/{{ shipment.code | urlencode }}/quotes">
-  <label>Ngày lấy <input type="date" name="ship_date" value="{{ f.ship_date }}" required></label>
+  <label>Pickup date <input type="date" name="ship_date" value="{{ f.ship_date }}" required></label>
   <label>Class <select name="freight_class">{% for c in f.classes %}<option{% if c == f.freight_class %} selected{% endif %}>{{ c }}</option>{% endfor %}</select></label>
-  <label>Xếp chồng <select name="stackable" required>
-    <option value=""{% if f.stackable is none %} selected{% endif %}>— chọn —</option>
-    <option value="yes"{% if f.stackable %} selected{% endif %}>Được</option>
-    <option value="no"{% if f.stackable is false %} selected{% endif %}>Không</option>
+  <label>Stackable <select name="stackable" required>
+    <option value=""{% if f.stackable is none %} selected{% endif %}>— select —</option>
+    <option value="yes"{% if f.stackable %} selected{% endif %}>Yes</option>
+    <option value="no"{% if f.stackable is false %} selected{% endif %}>No</option>
   </select></label>
-  <button type="submit"{% if f.status in ("pending", "running") %} disabled{% endif %}>Lấy giá</button>
-  <button type="button" id="progress-open" aria-haspopup="dialog" aria-controls="progress-dialog">Tiến trình{% if f.status in ("pending", "running") %}: {{ "đang chờ" if f.status == "pending" else "đang chạy" }}{% endif %} ↗</button>
+  <button type="submit"{% if f.status in ("pending", "running") %} disabled{% endif %}>Get quotes</button>
+  <button type="button" id="progress-open" aria-haspopup="dialog" aria-controls="progress-dialog">Progress{% if f.status in ("pending", "running") %}: {{ "waiting" if f.status == "pending" else "running" }}{% endif %} ↗</button>
 </form>
 <p role="status">
-  {%- if f.status == "pending" %}Đang chờ chương trình lấy giá (chưa chạy thì ./run.sh build)…
-  {%- elif f.status == "running" %}Đang lấy giá, mất vài phút…
-  {%- elif f.status == "failed" %}Lỗi: {{ f.error }}
+  {%- if f.status == "pending" %}Waiting for the quote runner (if it is not running: ./run.sh build)…
+  {%- elif f.status == "running" %}Getting quotes, this takes a few minutes…
+  {%- elif f.status == "failed" %}Error: {{ f.error }}
   {%- endif %}</p>
 {% endif %}
 {% endif %}
 {% endmacro %}
 {% macro quotes(q) %}
-<h3>Báo giá</h3>
+<h3>Quotes</h3>
 {{ quote_form(pickup.quote_form) }}
-{% if q is none %}<p class="muted">Không đọc được báo giá.</p>
+{% if q is none %}<p class="muted">Could not read the quotes.</p>
 {% else %}
-{% if not q.rows %}<p class="muted">Chưa có báo giá.</p>
+{% if not q.rows %}<p class="muted">No quotes yet.</p>
 {% else %}
 {{ quote_table(q.rows[:10]) }}
-{% if q.rows[10:] %}<details><summary>Xem thêm {{ q.rows[10:] | length }} mức giá</summary>{{ quote_table(q.rows[10:]) }}</details>{% endif %}
+{% if q.rows[10:] %}<details><summary>Show {{ q.rows[10:] | length }} more rates</summary>{{ quote_table(q.rows[10:]) }}</details>{% endif %}
 {% endif %}
-{% for shot in q.shots %}<details><summary>Xem màn hình {{ shot.site }}</summary>{% for url in shot.urls %}<a href="{{ url }}" target="_blank" rel="noopener"><img class="quote-shot" src="{{ url }}" alt="Trang kết quả {{ shot.site }}, ảnh {{ loop.index }}" loading="lazy"></a>{% endfor %}</details>{% endfor %}
-{% for line in q.inputs %}<p class="muted">Đã điền: {{ line }}</p>{% endfor %}
+{% for shot in q.shots %}<details><summary>View {{ shot.site }} screenshots</summary>{% for url in shot.urls %}<a href="{{ url }}" target="_blank" rel="noopener"><img class="quote-shot" src="{{ url }}" alt="{{ shot.site }} results page, image {{ loop.index }}" loading="lazy"></a>{% endfor %}</details>{% endfor %}
+{% for line in q.inputs %}<p class="muted">Filled in: {{ line }}</p>{% endfor %}
 {% for line in q.sources %}<p class="muted">{{ line }}</p>{% endfor %}
 {% endif %}
 {% endmacro %}
@@ -68,43 +68,43 @@
 {% endif %}
 {% endmacro %}
 <div class="pickup-body" data-status="{{ pickup.quote_form.status if pickup.quote_form and pickup.quote_form.status in ("pending", "running") else pickup.status }}">
-  <h2>Thông tin pickup</h2>
+  <h2>Pickup details</h2>
   <div class="pickup-actions">
     <form method="post" action="/shipments/{{ shipment.code | urlencode }}/pickup">
-      <button type="submit" id="pickup-run"{% if pickup.status in ("pending", "running") %} disabled{% endif %}>{{ "Trích xuất lại" if pickup.has_result else "Trích xuất" }}</button>
+      <button type="submit" id="pickup-run"{% if pickup.status in ("pending", "running") %} disabled{% endif %}>{{ "Extract again" if pickup.has_result else "Extract" }}</button>
     </form>
-    <form method="post" action="/shipments/{{ shipment.code | urlencode }}/pickup/clear" data-confirm="Xóa thông tin pickup và báo giá của {{ shipment.code }} để làm lại từ đầu?">
-      <button type="submit" id="pickup-clear">Xóa pickup</button>
+    <form method="post" action="/shipments/{{ shipment.code | urlencode }}/pickup/clear" data-confirm="Delete pickup details and quotes for {{ shipment.code }} and start over?">
+      <button type="submit" id="pickup-clear">Delete pickup</button>
     </form>
   </div>
   <p role="status">
-    {%- if pickup.status == "pending" %}Đang chờ service extract…
-    {%- elif pickup.status == "running" %}Đang trích xuất…
-    {%- elif pickup.status == "failed" %}Lỗi: {{ pickup.error }}
-    {%- elif not pickup.has_result %}Chưa trích xuất.
+    {%- if pickup.status == "pending" %}Waiting for the extract service…
+    {%- elif pickup.status == "running" %}Extracting…
+    {%- elif pickup.status == "failed" %}Error: {{ pickup.error }}
+    {%- elif not pickup.has_result %}Not extracted yet.
     {%- endif %}</p>
   {% if pickup.has_result %}
-  {{ items("Cần bạn bổ sung", pickup.missing) }}
-  {{ items("Mâu thuẫn", pickup.conflicts) }}
+  {{ items("Needs your input", pickup.missing) }}
+  {{ items("Conflicts", pickup.conflicts) }}
   {% for package in pickup.packages %}
-  <h3>Nhóm kiện {{ loop.index }}</h3>
+  <h3>Package group {{ loop.index }}</h3>
   <dl>{% for f in package %}{{ row(f) }}{% endfor %}</dl>
   {% endfor %}
-  <h3>Tổng cân</h3>
+  <h3>Total weight</h3>
   <dl>
-    <dt>Tổng:</dt><dd>{{ pickup.total_weight if pickup.total_weight is not none else "—" }}</dd>
+    <dt>Total:</dt><dd>{{ pickup.total_weight if pickup.total_weight is not none else "—" }}</dd>
     {% if pickup.stated_weight %}{{ row(pickup.stated_weight) }}{% endif %}
   </dl>
-  <h3>Địa chỉ lấy hàng</h3>
+  <h3>Pickup address</h3>
   <dl>{% for f in pickup.address %}{{ row(f) }}{% endfor %}</dl>
   {{ destination(pickup.destination) }}
   {{ quotes(pickup.quotes) }}
   {% if pickup.others %}
-  <h3>Liên hệ và ghi chú</h3>
+  <h3>Contact and notes</h3>
   <dl>{% for f in pickup.others %}{{ row(f) }}{% endfor %}</dl>
   {% endif %}
-  {{ items("File bỏ qua", pickup.skipped_files) }}
-  <p class="muted">Trích bằng {{ pickup.model }} lúc {{ pickup.extracted_at | full_datetime }}. Kiểm lại trước khi dùng để book.</p>
+  {{ items("Skipped files", pickup.skipped_files) }}
+  <p class="muted">Extracted by {{ pickup.model }} on {{ pickup.extracted_at | full_datetime }}. Check before booking.</p>
   {% else %}
   {{ destination(pickup.destination) }}
   {{ quotes(pickup.quotes) }}
