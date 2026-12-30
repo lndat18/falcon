@@ -18,7 +18,7 @@ nhóm khác; tự trích xuất khi user chưa yêu cầu; chuyển sang Haiku (
 ## 2. Đầu vào
 
 Nhóm của một email, theo thứ tự ưu tiên: nhãn người duyệt → nhóm code → nhóm AI `high`. Lấy mọi email nhóm
-`shipper`, cả hai chiều, làm sạch bằng `build_extraction_input`, đánh số `#n` như trên web.
+`shipper` **chiều đến** (user chốt: chỉ lấy thông tin shipper cung cấp; thư Baylink gửi shipper không đưa cho model), làm sạch bằng `build_extraction_input`, đánh số `#n` như trên web.
 Không có email đến nào thì không gọi model, báo "chưa có email nhóm shipper".
 
 ## 3. Trường

@@ -1,0 +1,12 @@
+# Sao chép thành config/warehouses.toml rồi sửa; sau đó chạy `falcon warehouses import`.
+
+[[warehouse]]
+airport = "ORD"
+name = "Example Cargo"
+emails = ["ops@example.com"]
+street = "100 Sample St"
+city = "Sampleville"
+state = "IL"
+zip_code = "60000"
+phone = ""
+onhand_subject = "Cargo Onhand"

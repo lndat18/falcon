@@ -19,8 +19,10 @@ from psycopg.rows import DictRow
 from psycopg_pool import ConnectionPool
 
 from falcon.backend import ShipmentRepository
+from falcon.backend.portals.base import FREIGHT_CLASSES
 from falcon.backend.shipments import Channel, load_party_directory
 from falcon.backend.shipments.ai_groups import AiGroupRepository
+from falcon.backend.shipments.destination import Destination, shipment_destination
 from falcon.backend.shipments.gold import GoldRepository
 from falcon.backend.shipments.models import (
     INLINE_IMAGE_TYPES,
@@ -41,6 +43,15 @@ from falcon.backend.shipments.parties_edit import (
     remove_party_entry,
 )
 from falcon.backend.shipments.pickup import PickupRepository
+from falcon.backend.shipments.quote_requests import (
+    QuoteDraft,
+    QuoteRequestRepository,
+    next_business_day,
+    quote_draft,
+)
+from falcon.backend.shipments.quotes import QuoteRepository, quote_shots
+from falcon.backend.shipments.truckers import load_recommended_truckers
+from falcon.backend.shipments.warehouses import WarehouseRepository
 from falcon.backend.storage.attachments import attachment_path
 from falcon.frontend.channel_view import CONFLICT, UNKNOWN, ChannelView, build_channel_view
 from falcon.frontend.formatting import (
@@ -57,7 +68,16 @@ from falcon.frontend.formatting import (
     group_emails_by_day,
     stale_after,
 )
-from falcon.frontend.pickup_view import PickupView, build_pickup_view
+from falcon.frontend.pickup_view import (
+    DestinationView,
+    PickupView,
+    QuoteForm,
+    QuotesView,
+    ShotView,
+    build_pickup_view,
+    destination_view,
+    quotes_view,
+)
 from falcon.frontend.unassigned_kinds import KIND_LABELS, unassigned_kind
 from falcon.frontend.weekly import group_by_week, week_bounds, week_label, week_start
 
@@ -214,17 +234,104 @@ def _number_emails(emails: list[EmailView]) -> dict[int, int]:
     return {e.id: n for n, e in enumerate(ordered, start=1)}
 
 
-def _pickup_view(conn: Connection[DictRow], detail: ShipmentDetail) -> PickupView:
+def _pickup_view(conn: Connection[DictRow], detail: ShipmentDetail, data_dir: Path) -> PickupView:
     repo = PickupRepository(conn)
-    return build_pickup_view(
+    view = build_pickup_view(
         repo.get(detail.code), repo.get_request(detail.code), _number_emails(detail.emails)
     )
+    view.destination = _destination_view(conn, detail)
+    view.quote_form = _quote_form(conn, detail)
+    view.quotes = _quotes_view(conn, detail, data_dir)
+    return view
 
 
-def _page_pickup_view(conn: Connection[DictRow], detail: ShipmentDetail) -> PickupView | None:
+def _destination(
+    conn: Connection[DictRow], detail: ShipmentDetail
+) -> tuple[Destination, dict[int, int]]:
+    """Kho giao của lô và bảng `#n -> email_id`."""
+    email_ids = {n: email_id for email_id, n in _number_emails(detail.emails).items()}
+    by_id = {e.id: e for e in detail.emails}
+    result = shipment_destination(
+        {n: by_id[email_id] for n, email_id in email_ids.items()},
+        gold=GoldRepository(conn).get_labels(detail.code),
+        directory=load_party_directory(),
+        ai=AiGroupRepository(conn).get_for_shipment(detail.code),
+        warehouses=WarehouseRepository(conn).list_all(),
+    )
+    return result, email_ids
+
+
+def _destination_view(conn: Connection[DictRow], detail: ShipmentDetail) -> DestinationView | None:
+    """Lỗi tra kho không được làm hỏng phần pickup."""
+    try:
+        return destination_view(*_destination(conn, detail))
+    except Exception as exc:  # noqa: BLE001 - chỉ là mục xem thêm
+        logger.warning("Không tra được kho giao hàng: %s", type(exc).__name__)
+        return None
+
+
+def _quote_draft(conn: Connection[DictRow], detail: ShipmentDetail) -> QuoteDraft | None:
+    record = PickupRepository(conn).get(detail.code)
+    if record is None:
+        return None
+    return quote_draft(detail.code, record.info, _destination(conn, detail)[0])
+
+
+def _quote_form(conn: Connection[DictRow], detail: ShipmentDetail) -> QuoteForm | None:
+    """Lỗi dựng form không được làm hỏng phần pickup."""
+    try:
+        draft = _quote_draft(conn, detail)
+        if draft is None:
+            return None
+        job = QuoteRequestRepository(conn).get(detail.code)
+        return QuoteForm(
+            missing=list(draft.missing),
+            ship_date=next_business_day(date.today()).isoformat(),
+            stackable=draft.stackable,
+            freight_class=draft.freight_class,
+            classes=list(FREIGHT_CLASSES),
+            status=job.status if job else "idle",
+            error=job.error if job else "",
+        )
+    except Exception as exc:  # noqa: BLE001 - chỉ là mục xem thêm
+        logger.warning("Không dựng được form lấy giá: %s", type(exc).__name__)
+        return QuoteForm(missing=["dữ liệu không đọc được (xem log web)"])
+
+
+def _quotes_view(
+    conn: Connection[DictRow], detail: ShipmentDetail, data_dir: Path
+) -> QuotesView | None:
+    """Lỗi đọc giá không được làm hỏng phần pickup."""
+    try:
+        quotes = QuoteRepository(conn).list_for_shipment(detail.code)
+        view = quotes_view(quotes, _recommended_truckers())
+        base = f"/shipments/{quote(detail.code)}/quote-shots"
+        view.shots = [
+            ShotView(site=q.site, urls=[f"{base}/{path.name}" for path in paths])
+            for q in quotes
+            if (paths := quote_shots(data_dir, detail.code, q.site))
+        ]
+        return view
+    except Exception as exc:  # noqa: BLE001 - chỉ là mục xem thêm
+        logger.warning("Không đọc được báo giá: %s", type(exc).__name__)
+        return None
+
+
+def _recommended_truckers() -> list[str]:
+    """File danh sách hỏng thì vẫn hiện giá, chỉ không đánh dấu."""
+    try:
+        return load_recommended_truckers()
+    except (OSError, ValueError) as exc:
+        logger.warning("Không đọc được danh sách trucker: %s", type(exc).__name__)
+        return []
+
+
+def _page_pickup_view(
+    conn: Connection[DictRow], detail: ShipmentDetail, data_dir: Path
+) -> PickupView | None:
     """Lỗi đọc thông tin pickup không được làm hỏng trang xem mail."""
     try:
-        return _pickup_view(conn, detail)
+        return _pickup_view(conn, detail, data_dir)
     except Exception as exc:  # noqa: BLE001 - chỉ là khung xem thêm
         logger.warning("Không đọc được thông tin pickup: %s", type(exc).__name__)
         return None
@@ -344,7 +451,7 @@ def create_app(
                 "cleaned": _cleaned(cleaned_texts, conn, detail.emails),
                 # Số thứ tự #n như `parties eval`/`llm-eval` in ra, để tìm email theo báo cáo.
                 "numbers": _number_emails(detail.emails),
-                "pickup": _page_pickup_view(conn, detail),
+                "pickup": _page_pickup_view(conn, detail, data_dir),
                 "today": date.today(),
                 "channels": channels,
                 "gold": labels,
@@ -358,7 +465,7 @@ def create_app(
     def pickup_fragment(
         request: Request, conn: Connection[DictRow], detail: ShipmentDetail
     ) -> HTMLResponse:
-        context = {"shipment": detail, "pickup": _pickup_view(conn, detail)}
+        context = {"shipment": detail, "pickup": _pickup_view(conn, detail, data_dir)}
         return templates.TemplateResponse(request, "_pickup.html", context)
 
     @app.get("/shipments/{code}/pickup", response_class=HTMLResponse)
@@ -562,6 +669,40 @@ def create_app(
             if not ShipmentRepository(conn).mark_shipment_read(code):
                 raise HTTPException(status_code=404, detail="Shipment not found")
         return RedirectResponse(f"/shipments/{quote(code)}", status_code=303)
+
+    @app.post("/shipments/{code}/quotes", response_class=HTMLResponse)
+    async def request_quotes(request: Request, code: str) -> HTMLResponse:
+        day = await _form_value(request, "ship_date")
+        stackable = await _form_value(request, "stackable")
+        chosen_class = await _form_value(request, "freight_class")
+        try:
+            ship_date = date.fromisoformat(day or "")
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Ngày lấy không hợp lệ") from None
+        if stackable not in ("yes", "no") or chosen_class not in FREIGHT_CLASSES:
+            raise HTTPException(status_code=422, detail="Chọn class và xếp chồng")
+        with pool.connection() as conn:
+            detail = load_shipment(conn, code)
+            draft = _quote_draft(conn, detail)
+            if draft is None or draft.missing:
+                raise HTTPException(status_code=422, detail="Chưa đủ thông tin để hỏi giá")
+            QuoteRequestRepository(conn).request(
+                draft.request(ship_date, stackable == "yes", chosen_class)
+            )
+            return pickup_fragment(request, conn, detail)
+
+    @app.get("/shipments/{code}/quote-shots/{name}")
+    def quote_shot(code: str, name: str) -> FileResponse:
+        # Chỉ trả file do `quote_shots` liệt kê: tên từ URL không được ghép thẳng vào đường dẫn.
+        with pool.connection() as conn:
+            quotes = QuoteRepository(conn).list_for_shipment(code)
+        for q in quotes:
+            for path in quote_shots(data_dir, q.shipment, q.site):
+                if path.name == name:
+                    return FileResponse(
+                        path, media_type="image/png", headers={"X-Content-Type-Options": "nosniff"}
+                    )
+        raise HTTPException(status_code=404, detail="Screenshot not found")
 
     @app.get("/health")
     def health() -> JSONResponse:

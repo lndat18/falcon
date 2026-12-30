@@ -34,7 +34,7 @@ from falcon.backend.shipments.pickup import (
 )
 
 DEFAULT_MODEL = "opus"
-PROMPT_VERSION = "pickup-v2"
+PROMPT_VERSION = "pickup-v3"
 GUIDE_PATH = Path(__file__).parent / "pickup_documents.md"
 MAX_DOCUMENTS = 5
 MAX_DOCUMENT_BYTES = 10 * 1024 * 1024
@@ -64,7 +64,7 @@ Quy tắc:
 
 _EMAIL_SYSTEM = f"""\
 Bạn trích xuất thông tin để book trucker lấy một lô hàng air freight (forwarder Baylink), từ các
-email trao đổi với shipper. Email có số thứ tự n.
+email shipper gửi đến. Email có số thứ tự n.
 
 {_FIELD_GUIDE}
 - Mỗi giá trị: value, email (số n của email chứa nó), quote (đoạn NGUYÊN VĂN ngắn trong email đó).
@@ -530,7 +530,10 @@ def build_pickup_input(
     candidates: list[DocumentCandidate],
     load_bytes: Callable[[str], bytes],
 ) -> PickupInput | None:
-    """Dựng input từ email shipper đã làm sạch; `None` khi chưa có email shipper gửi đến."""
+    """Dựng input từ email shipper gửi đến, đã làm sạch; `None` khi chưa có email nào.
+
+    Thư Baylink gửi shipper không vào input: chỉ lấy thông tin do shipper cung cấp.
+    """
     numbered = number_emails(shipment.emails)
     numbers = shipper_numbers(numbered, gold, directory, ai)
     inbound = inbound_numbers(numbered, numbers, directory)
@@ -539,7 +542,7 @@ def build_pickup_input(
     cleaned = build_extraction_input(shipment, parties=directory, signatures=signatures)
     by_id = {email.id: email for email in cleaned.emails}
     texts: dict[int, str] = {}
-    for n in numbers:
+    for n in inbound:
         email_id = numbered[n].id
         block = render_email(by_id[email_id].model_copy(update={"signature": ""}))
         texts[n] = block.replace(f'<email id="{email_id}"', f'<email n="{n}"', 1)
@@ -548,9 +551,9 @@ def build_pickup_input(
     chosen, skipped = select_documents([c for c in candidates if c.email_id in inbound_ids])
     return PickupInput(
         code=shipment.code,
-        prompt="\n".join(texts[n] for n in numbers),
+        prompt="\n".join(texts[n] for n in inbound),
         email_texts=texts,
-        email_ids={n: numbered[n].id for n in numbers},
+        email_ids={n: numbered[n].id for n in inbound},
         signature_prompt="\n".join(
             f'<signature n="{n}">{text}</signature>' for n, text in signatures_by_number.items()
         ),

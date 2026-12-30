@@ -18,9 +18,11 @@ from typing import Annotated, NamedTuple, NoReturn, cast
 import psycopg
 import typer
 import uvicorn
+from playwright.sync_api import BrowserContext, sync_playwright
 from psycopg import Connection
 from psycopg.rows import DictRow, dict_row
 from psycopg_pool import ConnectionPool
+from pydantic import TypeAdapter
 
 from falcon.agent.classification.ai_groups import Job, format_ai_report, pending_jobs, run_jobs
 from falcon.agent.classification.distill import (
@@ -72,6 +74,8 @@ from falcon.agent.extraction.pickup import (
     guide_version,
 )
 from falcon.agent.extraction.thread_builder import build_extraction_input
+from falcon.agent.quoting.fallback import FALLBACK_MODEL
+from falcon.agent.quoting.runner import run_request
 from falcon.backend import (
     DatabaseConfig,
     ImapConfig,
@@ -86,6 +90,7 @@ from falcon.backend.ingestion.parser import parse_email
 from falcon.backend.ingestion.repository import IngestionRepository
 from falcon.backend.ingestion.sync import FolderSyncResult, run_sync
 from falcon.backend.shipments.ai_groups import AiGroupRepository
+from falcon.backend.shipments.destination import Destination, shipment_destination
 from falcon.backend.shipments.evaluation import EvalRow, evaluate, format_report, prediction_key
 from falcon.backend.shipments.gold import GoldRepository, GoldShipment
 from falcon.backend.shipments.models import EmailView, ShipmentDetail, SignatureFields
@@ -103,8 +108,11 @@ from falcon.backend.shipments.parties_edit import (
     entry_for,
 )
 from falcon.backend.shipments.pickup import PickupInfo, PickupRepository
+from falcon.backend.shipments.quote_requests import QuoteRequestRepository
+from falcon.backend.shipments.quotes import QuoteRepository, SiteQuotes
 from falcon.backend.shipments.signatures import SignatureRepository
 from falcon.backend.shipments.threads import format_thread_report, group_threads
+from falcon.backend.shipments.warehouses import WarehouseRepository, load_warehouses
 from falcon.backend.storage.attachments import attachment_path
 from falcon.backend.storage.migrate import apply_migrations, pending_migrations
 from falcon.frontend.app import create_app
@@ -134,6 +142,10 @@ rubric_app = typer.Typer(
 app.add_typer(rubric_app, name="rubric")
 pickup_app = typer.Typer(help="Thông tin để book trucker.", no_args_is_help=True)
 app.add_typer(pickup_app, name="pickup")
+warehouses_app = typer.Typer(help="Kho gần sân bay đi.", no_args_is_help=True)
+app.add_typer(warehouses_app, name="warehouses")
+quotes_app = typer.Typer(help="Giá trucker của lô hàng.", no_args_is_help=True)
+app.add_typer(quotes_app, name="quotes")
 _EPOCH = datetime.min.replace(tzinfo=UTC)
 _SIGNATURE_MODEL = "haiku"
 _LLM_PARALLEL = 4
@@ -167,6 +179,114 @@ def _friendly_errors() -> Iterator[None]:
 def _fail(message: str) -> NoReturn:
     typer.echo(message, err=True)
     raise typer.Exit(1)
+
+
+@warehouses_app.command("import")
+def warehouses_import() -> None:
+    """Thay bảng kho bằng nội dung `config/warehouses.toml`."""
+    with _friendly_errors():
+        try:
+            warehouses = load_warehouses()
+        except (FileNotFoundError, ValueError) as exc:
+            _fail(f"Không đọc được file kho: {exc}")
+        with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+            WarehouseRepository(conn).replace_all(warehouses)
+        typer.echo(f"Đã nạp {len(warehouses)} kho.")
+
+
+@warehouses_app.command("list")
+def warehouses_list() -> None:
+    """In bảng kho."""
+    with _friendly_errors():
+        with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+            warehouses = WarehouseRepository(conn).list_all()
+        for w in warehouses:
+            typer.echo(f"{w.airport}  {w.name}")
+            typer.echo(f"     {w.street}, {w.city}, {w.state} {w.zip_code}  {w.phone}".rstrip())
+            typer.echo(f"     {', '.join(w.emails) or '(chưa có email)'}")
+            typer.echo(f"     ONHAND: {w.onhand_subject or '(chưa biết)'}")
+
+
+@quotes_app.command("import")
+def quotes_import(
+    file: str = typer.Argument(..., help="File JSON danh sách giá; `-` để đọc stdin."),
+) -> None:
+    """Nạp giá đã hỏi vào database (quotes_spec.md)."""
+    with _friendly_errors():
+        try:
+            raw = sys.stdin.read() if file == "-" else Path(file).read_text(encoding="utf-8")
+            quotes = TypeAdapter(list[SiteQuotes]).validate_json(raw)
+        except (FileNotFoundError, ValueError) as exc:
+            _fail(f"Không đọc được file giá: {type(exc).__name__}")
+        with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+            repository = QuoteRepository(conn)
+            try:
+                with conn.transaction():
+                    for site in quotes:
+                        repository.save(site)
+            except LookupError as exc:
+                _fail(str(exc))
+        typer.echo(f"Đã nạp giá của {len(quotes)} web.")
+
+
+@quotes_app.command("run")
+def quotes_run(
+    loop: Annotated[bool, typer.Option("--loop", help="Chờ yêu cầu mới, hỏi mỗi 5 giây.")] = False,
+    show: Annotated[bool, typer.Option("--show", help="Không thu nhỏ cửa sổ Chrome.")] = False,
+    model: Annotated[str, typer.Option("--model", help="Model dự phòng.")] = FALLBACK_MODEL,
+) -> None:
+    """Lấy giá trên web cho các yêu cầu bấm từ app (quoting_spec.md). Chạy ngoài Docker.
+
+    Tự đăng nhập bằng tài khoản trong .env; không book. Chỉ log mã shipment, web và loại lỗi.
+    """
+    with _friendly_errors():
+        database = DatabaseConfig.from_env()
+        data_dir = SyncConfig.from_env().data_dir
+        with make_dict_connection(database.database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+        with sync_playwright() as playwright:
+            # Profile giữ cookie đăng nhập: nằm trong var/ (ngoài git).
+            context = playwright.chromium.launch_persistent_context(
+                "var/browser",
+                channel="chrome",
+                headless=False,  # có web chặn trình duyệt chạy ngầm
+                viewport={"width": 1440, "height": 900},
+            )
+            try:
+                while True:
+                    _process_quote_requests(
+                        context, database.database_url, data_dir, model, show=show
+                    )
+                    if not loop:
+                        return
+                    time.sleep(_PICKUP_POLL_SECONDS)
+            finally:
+                context.close()
+
+
+def _process_quote_requests(
+    context: BrowserContext, database_url: str, data_dir: Path, model: str, *, show: bool
+) -> None:
+    """Làm lần lượt cho đến khi hết yêu cầu đang chờ."""
+    while True:
+        with make_dict_connection(database_url) as conn:
+            request = QuoteRequestRepository(conn).claim_next()
+        if request is None:
+            return
+        try:
+            error = run_request(context, request, database_url, data_dir, model, minimize=not show)
+        except Exception as exc:  # noqa: BLE001 - không chép thông điệp: có thể chứa bí mật
+            error = f"Không lấy được giá: {type(exc).__name__}"
+        with make_dict_connection(database_url) as conn:
+            QuoteRequestRepository(conn).finish(request.shipment, error)
+        logger.info("Báo giá %s: %s", request.shipment, "lỗi" if error else "xong")
 
 
 @db_app.command("migrate")
@@ -1126,6 +1246,43 @@ def _save_pickup(database: DatabaseConfig, code: str, info: PickupInfo, model: s
             prompt_version=PICKUP_PROMPT_VERSION,
             guide_version=guide_version(),
         )
+
+
+@pickup_app.command("destination")
+def pickup_destination(
+    code: Annotated[str, typer.Argument(help="Mã shipment, ví dụ AE-49489.")],
+) -> None:
+    """Kho giao hàng: sân bay đi trong báo giá gửi agency, tra bảng kho (không gọi model)."""
+    with _friendly_errors():
+        with make_dict_connection(DatabaseConfig.from_env().database_url) as conn:
+            if pending_migrations(conn):
+                _fail("Database chưa có đủ bảng. Chạy `falcon db migrate` trước.")
+            detail = ShipmentRepository(conn).get_shipment_detail(code)
+            if detail is None:
+                _fail(f"Không có shipment {code}.")
+            ordered = sorted(detail.emails, key=lambda e: (e.sent_at or _EPOCH, e.id))
+            result = shipment_destination(
+                dict(enumerate(ordered, start=1)),
+                gold=GoldRepository(conn).get_labels(detail.code),
+                directory=load_party_directory(),
+                ai=AiGroupRepository(conn).get_for_shipment(detail.code),
+                warehouses=WarehouseRepository(conn).list_all(),
+            )
+        typer.echo(_format_destination(detail.code, result))
+
+
+def _format_destination(code: str, result: Destination) -> str:
+    lines = [code]
+    if result.source_number is not None:
+        lines = [
+            f"{code}: sân bay đi {' / '.join(result.airports)} (email #{result.source_number})"
+        ]
+    if result.problem:
+        lines.append(result.problem)
+    for w in result.warehouses:
+        lines.append(f"Kho: {w.name}, {w.street}, {w.city}, {w.state} {w.zip_code}")
+        lines.append(f"Liên hệ: {', '.join(w.emails)}")
+    return "\n".join(lines)
 
 
 @pickup_app.command("run")

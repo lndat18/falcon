@@ -1,0 +1,17 @@
+# Danh sách trucker được phép gợi ý (user cung cấp 2026-12-29).
+# Chỉ gợi ý trucker có trong danh sách này (backend/shipments/quotes_spec.md, mục 4).
+recommended = [
+    "aaa cooper",
+    "xgs",
+    "moran",
+    "dayton",
+    "tax air",
+    "forward air",
+    "pace",
+    "numark",
+    "SLE",
+    "magnum",
+    "saia",
+    "cross country",
+    "estes",
+]
