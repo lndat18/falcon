@@ -1,0 +1,414 @@
+% !TEX program = pdflatex
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+% Mục lục: phần (I, II) là tiêu đề, các mục thụt vào bên dưới, có dấu chấm dẫn.
+\usepackage[titles]{tocloft}
+\renewcommand{\cftpartfont}{\bfseries\large}
+\renewcommand{\cftpartpagefont}{\bfseries\large}
+\renewcommand{\cftpartaftersnum}{.}
+\setlength{\cftpartnumwidth}{2.2em}
+\renewcommand{\cftpartleader}{\cftdotfill{\cftdotsep}}
+\setlength{\cftbeforepartskip}{14pt}
+\renewcommand{\cftsecfont}{\normalfont}
+\renewcommand{\cftsecpagefont}{\normalfont}
+\renewcommand{\cftsecaftersnum}{.}
+\renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}}
+\setlength{\cftsecindent}{2.2em}
+\setlength{\cftsecnumwidth}{2.2em}
+\setlength{\cftbeforesecskip}{4pt}
+% Tiêu đề trong thân bài cùng kiểu với mục lục: "I. ...", "1. ...", "7.1. ...".
+\usepackage{titlesec}
+\titleformat{\part}{\LARGE\bfseries}{\thepart.}{0.6em}{}
+\titlespacing*{\part}{0pt}{0pt}{14pt}
+\titleformat{\section}{\Large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection.}{0.6em}{}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\renewcommand{\arraystretch}{1.2}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\tikzset{
+  box/.style={draw, rounded corners=2pt, align=center, font=\small,
+              minimum height=9mm, inner sep=4pt},
+  llm/.style={box, fill=blue!10},
+  code/.style={box, fill=gray!10},
+  human/.style={box, fill=green!12},
+  arr/.style={-{Stealth[length=2mm]}, thick}
+}
+
+\title{\textbf{falcon}\\[4pt]
+\large An agent that helps Baylink turn shipment emails into trucker quotes\\
+Technical report}
+\author{Baylink air freight export operations}
+\date{30 December 2026}
+
+\begin{document}
+\maketitle
+\setcounter{tocdepth}{1}
+\tableofcontents
+\newpage
+
+% =====================================================================
+\part{For management}
+
+\section{Summary}
+
+Baylink forwards air freight out of the United States. Each shipment produces a long email
+thread with the shipper, the destination agent, the airline, a warehouse and a trucker. Staff
+read these threads by hand to find the facts needed to book a truck, then type the same facts
+into several broker websites to compare prices.
+
+\textbf{falcon} is an internal tool that does the reading and the typing, while a person keeps
+the decisions. The guiding rule is \emph{code first, AI later}: whatever can be done by fixed
+rules is done by fixed rules, AI is used only for the rest, and every step is measured against
+answers checked by a person before the next step is built.
+
+\begin{table}[ht]
+\centering
+\begin{tabularx}{\textwidth}{lYl}
+\toprule
+\textbf{Step} & \textbf{What it does for the team} & \textbf{Status} \\
+\midrule
+1. Collect email & Copies all mail into a database, grouped by shipment code & Completed \\
+2--3. Sort email & Says who each email is with (shipper, airline, \ldots) & Completed \\
+4--6. AI help & Sorts the emails the rules cannot & Completed \\
+7. Read details & Extracts pickup address and cargo size and weight & Completed \\
+8. Get quotes & Fills in three broker websites and compares prices & Completed \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{What a user sees}
+
+The tool is a web page that runs on the team's own computer.
+
+\begin{itemize}
+  \item \textbf{Shipments list}, grouped by week, with this week's count next to last week's.
+  \item \textbf{Shipment page}: every email of one shipment, with tabs per party, search, and a
+        cleaned version of each email without signatures, quoted history or disclaimers.
+  \item \textbf{Pickup tab}: cargo pieces, weight, pickup address and contact. Each value links
+        to the email it came from. It also shows where the cargo must be delivered.
+  \item \textbf{Quotes}: one click asks the broker websites; offers are listed cheapest first,
+        preferred truckers are marked ``suggested'', and a screenshot of each result page is kept
+        for checking.
+\end{itemize}
+
+\section{Results so far}
+
+Email sorting is the only step with a measured accuracy. The test uses three shipments
+(68 emails) that were set aside and never used to build the rules.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Method} & \textbf{Emails answered} & \textbf{Correct among answered} \\
+\midrule
+Fixed rules only & 46 of 68 (67.6\%) & 46 of 46 (100\%) \\
+Small AI model with written guidance & 66 of 68 (97.1\%) & 64 of 66 (97.0\%) \\
+Rules first, AI for the remainder & 68 of 68 & 68 of 68 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The target was 95\% for the AI step, and it was met. Read these numbers with care: the test set
+is small (one email is worth about 1.5 percentage points) and contains only three shipments. A
+later version of the guidance scored 64 of 67 on the same set.
+
+Quote collection has been run successfully on all three websites (myUnishippers, Exfreight,
+ShipRite).
+
+\textbf{Limitation:} the accuracy of pickup-detail reading has not been measured. It has only been
+tried on two shipments: AE-49489 and AE-49379.
+
+\section{Safety and privacy}
+
+\begin{itemize}
+  \item \textbf{The tool cannot book or pay.} Buttons with wording such as book, order, pay,
+        tender or confirm are blocked by code, not by instructions to the AI.
+  \item Email content is sent only to Anthropic (the Claude models) for sorting and reading.
+        Broker websites receive only what a quote form asks for. When the helper agent works on a
+        website, the content of that page is also sent to Claude.
+  \item Passwords are kept in a local file outside the source code. The AI never reads or types
+        them.
+  \item The web page and database accept connections from the same computer only. There is no
+        login yet.
+  \item The terms of use of the three broker websites have not been checked for automated access.
+        This should be done before relying on the feature.
+\end{itemize}
+
+\section{Cost}
+
+Two AI models are used: \textbf{Haiku} (small and cheap) for routine work and \textbf{Sonnet}
+(stronger) only when the task is harder. The table below shows the trial run of pickup reading on two shipments. These are estimates at
+public API prices; the system currently runs on a subscription, so they are not amounts billed.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lllrr}
+\toprule
+\textbf{Shipment} & \textbf{Task} & \textbf{Model} & \textbf{Seconds} & \textbf{Cost (US\$)} \\
+\midrule
+AE-49489 & Pickup reading & Sonnet 5.5 & 6.16 & 0.023534 \\
+AE-49379 & Pickup reading & Sonnet 5.5 & 6.09 & 0.019294 \\
+\midrule
+\multicolumn{4}{l}{Total, both shipments} & 0.042828 \\
+\bottomrule
+\end{tabular}
+\caption{Cost of the trial run, from Langfuse, 30 December 2026.}
+\end{table}
+
+\newpage
+% =====================================================================
+\part{For the engineering team}
+
+\section{Architecture}
+
+falcon is written in Python and managed with \texttt{uv}. PostgreSQL is the integration point:
+components exchange data through the database rather than calling each other.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=8mm and 14mm]
+  \node[code] (imap) {IMAP mailbox};
+  \node[code, right=of imap] (sync) {\texttt{sync}\\ingestion};
+  \node[code, right=of sync, minimum width=28mm] (db) {PostgreSQL\\+ attachments};
+  \node[code, right=of db] (web) {\texttt{web}\\FastAPI + Jinja};
+  \node[llm, below=14mm of sync] (classify) {\texttt{classify}\\AI groups};
+  \node[llm, below=14mm of db] (extract) {\texttt{extract}\\pickup details};
+  \node[llm, below=14mm of web] (quotes) {\texttt{quotes run}\\portals + agent};
+  \draw[arr] (imap) -- (sync);
+  \draw[arr] (sync) -- (db);
+  \draw[arr, <->] (db) -- (web);
+  \draw[arr, <->] (db) -- (classify);
+  \draw[arr, <->] (db) -- (extract);
+  \draw[arr, <->] (db) -- (quotes);
+\end{tikzpicture}
+\caption{Processes and data flow. Blue processes call Claude.}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+\textbf{Package} & \textbf{Responsibility} \\
+\midrule
+\texttt{backend/ingestion} & IMAP to database, thread headers, backfill \\
+\texttt{backend/storage} & Connection, numbered SQL migrations (001--018), attachment files \\
+\texttt{backend/shipments} & Read queries, party table, thread joining, reviewed labels, evaluation, pickup, warehouses, quotes \\
+\texttt{backend/portals} & Playwright adapters for the broker websites; no AI \\
+\texttt{frontend} & Web UI \\
+\texttt{agent/cleaning} & Email body cleaning and signature parsing \\
+\texttt{agent/classification} & AI grouping, rubric distillation, background runner \\
+\texttt{agent/extraction} & Extraction input, digests, pickup extraction \\
+\texttt{agent/quoting} & Quote runner and fallback agent \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Dependency rule: \texttt{agent} reads data through \texttt{backend}; \texttt{backend} and
+\texttt{frontend} never import \texttt{agent}. The web therefore never calls a model: it writes a
+request row (\texttt{pickup\_requests}, \texttt{quote\_requests}) and a worker picks it up.
+
+\textbf{Deployment.} Docker Compose runs \texttt{postgres}, a one-off \texttt{migrate},
+\texttt{sync}, \texttt{classify}, \texttt{extract} and \texttt{web}. The quote runner runs outside
+Docker because it needs a visible Chrome window; \texttt{./run.sh up} and \texttt{build} start it
+in the background and \texttt{down} stops it. Code changes need \texttt{./run.sh build}, since
+\texttt{up} does not rebuild the image.
+
+\section{Email grouping}
+
+\subsection{Rules (code)}
+
+Every email gets exactly one of six groups: \texttt{shipper}, \texttt{agency} (the destination
+agent; named so to avoid confusion with an AI agent), \texttt{airline}, \texttt{warehouse},
+\texttt{trucker} and \texttt{internal}. A lookup table (\texttt{config/parties.toml}, outside
+version control) maps domains and addresses to groups. Each external participant adds points to
+their group:
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lr}
+\toprule
+\textbf{Signal} & \textbf{Points} \\
+\midrule
+Named in the greeting (fuzzy match against To/Cc names) & $+3$ \\
+Sender & $+2$ \\
+In To & $+1$ \\
+In Cc & $+0.5$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The highest score wins. A tie yields \texttt{conflict}; an unknown sender or recipient with no
+known group yields \texttt{unknown}. Forwards are judged by their headers. An email with no
+external participant is \texttt{internal}. A subject tag naming the party, or a warehouse
+on-hand receipt, takes precedence in the guidance used by the model.
+
+On 21 December, before the table was extended, the rules left 83.7\% of 6{,}856 emails
+\texttt{unknown}: the bottleneck was table \emph{coverage}, not scoring. Evaluation therefore
+reports coverage and accuracy separately. By 28 December, about 20\% of 6{,}817 emails
+(372 shipments) still needed the model.
+
+\subsection{Cleaning model input}
+
+Code removes inline image codes, link targets, quoted history (including webmail styles and
+wrapped \texttt{On \ldots\ wrote:} lines), disclaimers, promotional tails and the Baylink footer,
+and separates the signature block. Haiku parses name, company, address and phone from signatures;
+code verifies that each value appears verbatim and stores it in \texttt{email\_signatures}.
+
+\subsection{Model, rubric and human review}
+
+Emails the rules cannot decide are classified by Haiku with headers, new body and a short
+signature, looking back at most three earlier emails. The system prompt carries a versioned
+\emph{rubric}: decision rules distilled from reviewed emails of the development shipments. Code
+rejects a rubric that is malformed, too long, or contains a customer name or domain. The current
+version is v002 (10 rules). v001 was distilled by Opus; since 30 December distillation uses
+Sonnet and Opus is no longer used.
+
+The \texttt{classify} service runs every five minutes over the last 14 days. A \texttt{high}
+confidence answer places the email in the group with an \texttt{AI} mark; \texttt{medium} or
+\texttt{uncertain} answers stay in Unknown/Conflict as a suggestion until a person chooses.
+When a person chooses the correct group for an email with exactly one unknown key, the lookup
+table is updated automatically, with an undo button.
+
+\section{Measurement}
+
+A person labels each email on the shipment page (\texttt{email\_gold\_labels}). A shipment can be
+\emph{held out}: it is then excluded from rubric distillation, from table additions and from the
+background classifier. \texttt{falcon parties eval} and \texttt{llm-eval} report coverage,
+accuracy, a confusion matrix and the wrong emails, without printing subjects or bodies.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{llcc}
+\toprule
+\textbf{Run} & \textbf{Configuration (68 held-out emails)} & \textbf{Coverage} & \textbf{Accuracy} \\
+\midrule
+A & Rules & 46/68 & 46/46 \\
+B & Haiku, no rubric & 61/68 & 58/61 \\
+C & Opus, no rubric (historical reference) & 68/68 & 67/68 \\
+D & Haiku with rubric v001 & 66/68 & 64/66 \\
+A+D & Rules, then Haiku with v001 & 68/68 & 68/68 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+On the development set, Haiku with v001 labelled 330 of 334 emails, all correctly; this figure is
+optimistic by construction. The remaining errors are warehouse emails labelled as trucker. The
+held-out set has no trucker label, so that class is not tested. Rule accuracy on development
+shipments rises after table additions; only held-out figures should be trusted.
+
+\section{Pickup extraction}
+
+Only emails that the shipper sent to Baylink are read. Sources are consulted in a fixed order, and
+a later source only fills gaps left by an earlier one.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=6mm]
+  \node[llm] (p1) {Pass 1: email bodies (Haiku)};
+  \node[llm, below=of p1] (p1b) {Re-read with Sonnet if a check fails};
+  \node[llm, below=of p1b] (p2) {Pass 2: PDF attachments (Sonnet), only if required fields are missing};
+  \node[llm, below=of p2] (p3) {Pass 3: signatures (Haiku), address and contact only};
+  \node[human, below=of p3] (ask) {Still missing: ask the user};
+  \draw[arr] (p1) -- (p1b);
+  \draw[arr] (p1b) -- (p2);
+  \draw[arr] (p2) -- (p3);
+  \draw[arr] (p3) -- (ask);
+\end{tikzpicture}
+\caption{Extraction passes. Code validates and merges after every pass.}
+\end{figure}
+
+\begin{itemize}
+  \item Every value carries its email number and a quote. Code checks that the quote occurs in
+        that email; otherwise the value is marked unverified.
+  \item Code validates ZIP, state and positive numbers, converts units, computes total weight and
+        records a conflict when it differs by more than 5\% from the stated total.
+  \item Pass 1 escalates to Sonnet when a required field is missing, there is a conflict, a quote
+        is unverified, or the Haiku call fails. If Sonnet fails, the Haiku result is kept.
+  \item At most five PDF files of 10\,MB each, deduplicated by SHA-256. The reading instructions
+        for documents live in an editable Markdown file.
+  \item Model sessions have no tools and load no local configuration: email text is data, never
+        instructions.
+\end{itemize}
+
+The destination warehouse is found without AI: the departure airport is read from the quotation
+table of the agent's email and looked up in the warehouse table.
+
+\textbf{Limitation.} Accuracy is unmeasured; extraction has only been tried on two shipments
+(AE-49489, AE-49379). In particular a Haiku answer that is wrong but passes every check would not
+be escalated.
+
+\section{Quote collection}
+
+The form data come from the extraction, the delivery ZIP from the warehouse table, and the freight
+class is computed from density and can be overridden. If a required field is missing, or the cargo
+is hazardous, no quote is requested.
+
+Each website has a Playwright adapter. Before submitting, the adapter reads the fields back and
+compares them with the request. When a step fails, a fallback agent continues:
+
+\begin{itemize}
+  \item The model has no tools. Each turn it receives a page description and returns one action;
+        code checks the action before executing it.
+  \item For filling, it names a field of the request; code types the value.
+  \item Only allow-listed buttons can be clicked. Booking and payment words are always blocked.
+        Leaving the site's domain stops the run. Password fields cannot be filled.
+  \item A price returned by the agent is accepted only if it appears verbatim on the page.
+  \item At most 20 actions per site per run.
+  \item It starts on Haiku and switches to Sonnet on the first failure.
+\end{itemize}
+
+All three sites have run end to end. On one shipment the runs returned 20, 24 and 8 offers. The
+fallback agent was tested with Sonnet by deliberately breaking a button on two sites; it has
+\textbf{not yet been tried on the live sites with Haiku}. A 2FA or CAPTCHA prompt, or a wrong
+password, stops the run and is reported to the user, without retry.
+
+\section{Observability, quality and security}
+
+\textbf{Tracing.} A self-hosted Langfuse records tokens, estimated cost and duration per step and
+shipment. Prompts, emails, answers and error messages are never sent to it.
+
+\textbf{Quality gates.} \texttt{ruff format --check}, \texttt{ruff check}, \texttt{mypy} and
+\texttt{pytest}, run again in CI together with a Docker build and a progress-note check. The code
+base is about 12{,}000 lines with about 16{,}600 lines of tests; the last run gave 1{,}316 passed
+and 140 skipped (integration tests that need a test database). Deterministic modules are developed
+test-first from written specifications; AI modules are measured by evaluation.
+
+\textbf{Security.} Secrets stay in \texttt{.env}; the party and warehouse tables are not committed.
+The database and web bind to the local machine only. The web has no authentication, so it must not
+be exposed on a network as it is.
+
+\section{Risks}
+
+\begin{table}[ht]
+\centering
+\begin{tabularx}{\textwidth}{YY}
+\toprule
+\textbf{Risk or limitation} & \textbf{Planned response} \\
+\midrule
+Small held-out set & Label and hold out more shipments before changing rubric or table \\
+Broker websites change their forms & Fallback agent; logs of failed steps to repair adapters \\
+Login sessions expire or require 2FA & Monitor sessions; report to the user \\
+One machine, started by a logged-in user & Decide on hosting before the team depends on it \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\end{document}

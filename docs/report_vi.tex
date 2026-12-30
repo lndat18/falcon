@@ -1,0 +1,403 @@
+% !TEX program = pdflatex
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T5]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[vietnamese]{babel}
+\usepackage{lmodern}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{microtype}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning}
+% Mục lục: phần (I, II) là tiêu đề, các mục thụt vào bên dưới, có dấu chấm dẫn.
+\usepackage[titles]{tocloft}
+\renewcommand{\cftpartfont}{\bfseries\large}
+\renewcommand{\cftpartpagefont}{\bfseries\large}
+\renewcommand{\cftpartaftersnum}{.}
+\setlength{\cftpartnumwidth}{2.2em}
+\renewcommand{\cftpartleader}{\cftdotfill{\cftdotsep}}
+\setlength{\cftbeforepartskip}{14pt}
+\renewcommand{\cftsecfont}{\normalfont}
+\renewcommand{\cftsecpagefont}{\normalfont}
+\renewcommand{\cftsecaftersnum}{.}
+\renewcommand{\cftsecleader}{\cftdotfill{\cftdotsep}}
+\setlength{\cftsecindent}{2.2em}
+\setlength{\cftsecnumwidth}{2.2em}
+\setlength{\cftbeforesecskip}{4pt}
+% Tiêu đề trong thân bài cùng kiểu với mục lục: "I. ...", "1. ...", "7.1. ...".
+\usepackage{titlesec}
+\titleformat{\part}{\LARGE\bfseries}{\thepart.}{0.6em}{}
+\titlespacing*{\part}{0pt}{0pt}{14pt}
+\titleformat{\section}{\Large\bfseries}{\thesection.}{0.6em}{}
+\titleformat{\subsection}{\large\bfseries}{\thesubsection.}{0.6em}{}
+\usepackage[hidelinks]{hyperref}
+
+\setlist{itemsep=2pt,topsep=4pt}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{6pt}
+\renewcommand{\arraystretch}{1.2}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+
+\tikzset{
+  box/.style={draw, rounded corners=2pt, align=center, font=\small,
+              minimum height=9mm, inner sep=4pt},
+  llm/.style={box, fill=blue!10},
+  code/.style={box, fill=gray!10},
+  human/.style={box, fill=green!12},
+  arr/.style={-{Stealth[length=2mm]}, thick}
+}
+
+\title{\textbf{falcon}\\[4pt]
+\large Agent hỗ trợ Baylink đi từ email lô hàng đến báo giá trucker\\
+Báo cáo kỹ thuật}
+\author{Bộ phận xuất khẩu hàng không Baylink}
+\date{Ngày 30 tháng 12 năm 2026}
+
+\begin{document}
+\maketitle
+\setcounter{tocdepth}{1}
+\tableofcontents
+\newpage
+
+% =====================================================================
+\part{Dành cho quản lý}
+
+\section{Tóm tắt}
+
+Baylink làm forwarder hàng không xuất từ Mỹ. Mỗi lô hàng sinh ra một chuỗi email dài với
+shipper, đại lý ở nước đến, hãng bay, kho và trucker. Nhân viên đọc tay các chuỗi này để tìm
+thông tin cần cho việc book xe, rồi nhập lại đúng các thông tin đó vào nhiều web của broker để
+so giá.
+
+\textbf{falcon} là công cụ nội bộ làm phần đọc và phần nhập, còn quyết định vẫn thuộc về con
+người. Nguyên tắc là \emph{code trước, AI sau}: việc gì làm được bằng luật cố định thì làm bằng
+luật cố định, AI chỉ dùng cho phần còn lại, và mỗi bước phải được đo trên đáp án do người duyệt
+rồi mới xây bước tiếp theo.
+
+\begin{table}[ht]
+\centering
+\begin{tabularx}{\textwidth}{lYl}
+\toprule
+\textbf{Bước} & \textbf{Giúp gì cho team} & \textbf{Trạng thái} \\
+\midrule
+1. Gom email & Chép mọi thư vào database, gom theo mã lô & Đã hoàn thiện \\
+2--3. Phân loại & Cho biết mỗi email trao đổi với ai (shipper, hãng bay\ldots) & Đã hoàn thiện \\
+4--6. AI hỗ trợ & Phân loại những email luật không xử lý được & Đã hoàn thiện \\
+7. Đọc thông tin & Lấy địa chỉ lấy hàng, kích thước và cân nặng & Đã hoàn thiện \\
+8. Lấy giá & Điền ba web broker và so giá & Đã hoàn thiện \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Người dùng thấy gì}
+
+Công cụ là một trang web chạy trên máy của team. Giao diện bằng tiếng Anh.
+
+\begin{itemize}
+  \item \textbf{Danh sách lô hàng} gom theo tuần, có số của tuần này cạnh tuần trước.
+  \item \textbf{Trang một lô}: toàn bộ email của lô, tab theo từng bên, ô tìm kiếm, và bản đã làm
+        sạch của mỗi email (bỏ chữ ký, thư cũ trích lại và khuyến cáo).
+  \item \textbf{Tab Pickup}: kiện hàng, cân nặng, địa chỉ lấy hàng, người liên hệ. Mỗi giá trị có
+        link tới email nguồn. Có cả địa chỉ cần giao hàng tới.
+  \item \textbf{Báo giá}: bấm một lần để hỏi các web broker; giá xếp từ rẻ đến đắt, trucker ưu
+        tiên được ghi ``suggested'', và lưu ảnh trang kết quả từng web để đối chiếu.
+\end{itemize}
+
+\section{Kết quả đến nay}
+
+Phân loại email là bước duy nhất đã đo được độ đúng. Bài kiểm tra dùng ba lô (68 email) được giữ
+riêng, không dùng để xây luật.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lcc}
+\toprule
+\textbf{Cách làm} & \textbf{Số email trả lời được} & \textbf{Đúng trên số đã trả lời} \\
+\midrule
+Chỉ luật cố định & 46/68 (67,6\%) & 46/46 (100\%) \\
+Model AI nhỏ kèm bản hướng dẫn & 66/68 (97,1\%) & 64/66 (97,0\%) \\
+Luật trước, AI cho phần còn lại & 68/68 & 68/68 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Mục tiêu cho bước AI là 95\% và đã đạt. Cần đọc các số này thận trọng: bộ kiểm tra còn nhỏ (mỗi
+email tương đương khoảng 1,5 điểm phần trăm) và chỉ gồm ba lô. Phiên bản hướng dẫn sau đó đạt
+64/67 trên cùng bộ này.
+
+Việc lấy giá đã chạy thành công trên cả ba web (myUnishippers, Exfreight, ShipRite).
+
+\textbf{Hạn chế:} chưa đo được độ đúng của việc đọc thông tin pickup. Phần này mới thử nghiệm trên
+hai lô: AE-49489 và AE-49379.
+
+\section{An toàn và quyền riêng tư}
+
+\begin{itemize}
+  \item \textbf{Công cụ không thể book hay trả tiền.} Các nút có chữ như book, order, pay, tender,
+        confirm bị chặn bằng code, không phải bằng lời dặn cho AI.
+  \item Nội dung email chỉ gửi cho Anthropic (các model Claude) để phân loại và đọc. Web broker chỉ
+        nhận những gì form báo giá yêu cầu. Khi agent dự phòng làm trên một web, nội dung trang đó
+        cũng được gửi cho Claude.
+  \item Mật khẩu nằm trong file trên máy, ngoài mã nguồn. AI không đọc và không nhập mật khẩu.
+  \item Trang web và database chỉ nhận kết nối từ chính máy đó. Chưa có đăng nhập.
+  \item Chưa kiểm tra điều khoản sử dụng của ba web broker về truy cập tự động. Nên làm việc này
+        trước khi phụ thuộc vào tính năng.
+\end{itemize}
+
+\section{Chi phí}
+
+Hệ thống dùng hai model AI: \textbf{Haiku} (nhỏ, rẻ) cho việc thường ngày và \textbf{Sonnet}
+(mạnh hơn) chỉ khi bài toán khó hơn. Bảng dưới là lần chạy thử đọc thông tin pickup trên hai lô. Đây là ước tính theo giá API công khai;
+hệ thống đang chạy bằng gói thuê bao nên không phải số tiền bị trừ.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lllrr}
+\toprule
+\textbf{Lô} & \textbf{Việc} & \textbf{Model} & \textbf{Giây} & \textbf{Chi phí (USD)} \\
+\midrule
+AE-49489 & Đọc pickup & Sonnet 5.5 & 6{,}16 & 0{,}023534 \\
+AE-49379 & Đọc pickup & Sonnet 5.5 & 6{,}09 & 0{,}019294 \\
+\midrule
+\multicolumn{4}{l}{Tổng cả hai lô} & 0{,}042828 \\
+\bottomrule
+\end{tabular}
+\caption{Chi phí lần chạy thử, số liệu từ Langfuse ngày 30/12/2026.}
+\end{table}
+
+\newpage
+% =====================================================================
+\part{Dành cho team kỹ thuật}
+
+\section{Kiến trúc}
+
+falcon viết bằng Python, quản lý bằng \texttt{uv}. PostgreSQL là điểm tích hợp: các thành phần
+trao đổi dữ liệu qua database, không gọi thẳng vào nhau.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=8mm and 14mm]
+  \node[code] (imap) {Hộp thư IMAP};
+  \node[code, right=of imap] (sync) {\texttt{sync}\\ingestion};
+  \node[code, right=of sync, minimum width=28mm] (db) {PostgreSQL\\+ file đính kèm};
+  \node[code, right=of db] (web) {\texttt{web}\\FastAPI + Jinja};
+  \node[llm, below=14mm of sync] (classify) {\texttt{classify}\\nhóm AI};
+  \node[llm, below=14mm of db] (extract) {\texttt{extract}\\thông tin pickup};
+  \node[llm, below=14mm of web] (quotes) {\texttt{quotes run}\\portal + agent};
+  \draw[arr] (imap) -- (sync);
+  \draw[arr] (sync) -- (db);
+  \draw[arr, <->] (db) -- (web);
+  \draw[arr, <->] (db) -- (classify);
+  \draw[arr, <->] (db) -- (extract);
+  \draw[arr, <->] (db) -- (quotes);
+\end{tikzpicture}
+\caption{Các tiến trình và luồng dữ liệu. Tiến trình màu xanh có gọi Claude.}
+\end{figure}
+
+\begin{table}[ht]
+\centering
+\begin{tabularx}{\textwidth}{lY}
+\toprule
+\textbf{Package} & \textbf{Trách nhiệm} \\
+\midrule
+\texttt{backend/ingestion} & IMAP vào database, header thread, backfill \\
+\texttt{backend/storage} & Kết nối, migration SQL đánh số (001--018), file đính kèm \\
+\texttt{backend/shipments} & Truy vấn đọc, bảng tra nhóm, ghép chuỗi reply, nhãn duyệt, đo, pickup, kho, báo giá \\
+\texttt{backend/portals} & Adapter Playwright cho web broker; không dùng AI \\
+\texttt{frontend} & Giao diện web \\
+\texttt{agent/cleaning} & Làm sạch thân email, rút chữ ký \\
+\texttt{agent/classification} & Phân nhóm bằng AI, đúc kết rubric, chạy nền \\
+\texttt{agent/extraction} & Input trích xuất, digest, trích xuất pickup \\
+\texttt{agent/quoting} & Chạy lấy giá và agent dự phòng \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Quy tắc phụ thuộc: \texttt{agent} đọc dữ liệu qua \texttt{backend}; \texttt{backend} và
+\texttt{frontend} không import \texttt{agent}. Vì vậy web không bao giờ gọi model: web ghi một dòng
+yêu cầu (\texttt{pickup\_requests}, \texttt{quote\_requests}) và worker nhận xử lý.
+
+\textbf{Triển khai.} Docker Compose chạy \texttt{postgres}, \texttt{migrate} (một lần),
+\texttt{sync}, \texttt{classify}, \texttt{extract} và \texttt{web}. Chương trình lấy giá chạy ngoài
+Docker vì cần cửa sổ Chrome; \texttt{./run.sh up} và \texttt{build} tự bật nó chạy nền,
+\texttt{down} tắt. Đổi code thì phải \texttt{./run.sh build}, vì \texttt{up} không build lại image.
+
+\section{Phân nhóm email}
+
+\subsection{Bằng luật (code)}
+
+\sloppy
+Mỗi email thuộc đúng một trong sáu nhóm: \texttt{shipper}, \texttt{agency} (đại lý ở nước đến; đặt
+tên vậy để không nhầm với AI agent), \texttt{airline}, \texttt{warehouse}, \texttt{trucker} và
+\texttt{internal}. Bảng tra (\texttt{config/parties.toml}, ngoài git) ánh xạ domain và địa chỉ sang
+nhóm. Mỗi người bên ngoài cộng điểm cho nhóm của mình:
+\par\fussy
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{lr}
+\toprule
+\textbf{Dấu hiệu} & \textbf{Điểm} \\
+\midrule
+Được gọi tên trong lời chào (so gần đúng với tên trong To/Cc) & $+3$ \\
+Người gửi & $+2$ \\
+Ở To & $+1$ \\
+Ở Cc & $+0{,}5$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Điểm cao nhất thắng. Hòa điểm thành \texttt{conflict}; người gửi hoặc người nhận lạ mà không có
+nhóm đã biết thành \texttt{unknown}. Thư forward xét theo header. Email không có ai bên ngoài là
+\texttt{internal}. Trong hướng dẫn cho model, tag subject chỉ rõ bên nào, hoặc giấy kho xác nhận
+hàng đã tới, được ưu tiên.
+
+Ngày 21/12, trước khi bổ sung bảng tra, luật để \texttt{unknown} 83,7\% trong 6.856 email: điểm
+nghẽn là \emph{độ phủ} của bảng tra, không phải cách cho điểm. Vì vậy phép đo báo riêng độ phủ và
+độ đúng. Đến 28/12, còn khoảng 20\% trong 6.817 email (372 lô) cần đến model.
+
+\subsection{Làm sạch input cho model}
+
+Code bỏ mã ảnh, đích link, thư cũ trích lại (gồm kiểu webmail và dòng \texttt{On \ldots\ wrote:}
+bị ngắt), khuyến cáo, đuôi quảng cáo, chân thư Baylink và tách khối chữ ký. Haiku rút tên, công ty,
+địa chỉ, điện thoại từ chữ ký; code kiểm tra từng giá trị có nguyên văn rồi lưu vào bảng
+\texttt{email\_signatures}.
+
+\subsection{Model, rubric và người duyệt}
+
+Email luật không quyết được thì Haiku phân loại, với header, thân thư mới và chữ ký rút gọn, đọc
+lùi tối đa ba email trước. System prompt kèm một \emph{rubric} có version: các luật được đúc kết từ
+email đã duyệt của các lô phát triển. Code từ chối rubric sai khuôn, quá dài, hoặc chứa tên hay
+domain khách. Bản đang dùng là v002 (10 luật). v001 do Opus đúc kết; từ 30/12 việc đúc kết dùng
+Sonnet và không còn dùng Opus.
+
+Service \texttt{classify} chạy năm phút một lần trên 14 ngày gần nhất. Câu trả lời \texttt{high}
+đưa email thẳng vào nhóm kèm dấu \texttt{AI}; \texttt{medium} hoặc \texttt{uncertain} ở lại
+Unknown/Conflict dạng gợi ý, chờ người chọn. Khi người chọn nhóm đúng cho một email có đúng một
+khóa lạ, bảng tra được tự bổ sung, có nút hoàn tác.
+
+\section{Đo lường}
+
+Người duyệt gán nhãn từng email trên trang lô hàng (bảng \texttt{email\_gold\_labels}). Một lô có
+thể được \emph{giữ riêng} (hold-out): khi đó nó bị loại khỏi việc đúc kết rubric, khỏi việc bổ sung
+bảng tra và khỏi service phân loại nền. \texttt{falcon parties eval} và \texttt{llm-eval} báo độ
+phủ, độ đúng, ma trận nhầm và các email sai, không in subject hay thân thư.
+
+\begin{table}[ht]
+\centering
+\begin{tabular}{llcc}
+\toprule
+\textbf{Lần} & \textbf{Cấu hình (68 email giữ riêng)} & \textbf{Phủ} & \textbf{Đúng} \\
+\midrule
+A & Luật & 46/68 & 46/46 \\
+B & Haiku, không rubric & 61/68 & 58/61 \\
+C & Opus, không rubric (mốc tham chiếu cũ) & 68/68 & 67/68 \\
+D & Haiku + rubric v001 & 66/68 & 64/66 \\
+A+D & Luật trước, rồi Haiku + v001 & 68/68 & 68/68 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Trên tập phát triển, Haiku + v001 gán 330/334 email, đúng cả 330; số này lạc quan vì rubric được
+đúc từ chính tập đó. Lỗi còn lại là email \texttt{warehouse} bị gán \texttt{trucker}. Tập giữ riêng
+không có nhãn \texttt{trucker} nên nhóm này chưa được kiểm tra. Sau khi bổ sung bảng tra, độ đúng
+của luật trên lô phát triển tăng theo; chỉ số trên lô giữ riêng mới đáng tin.
+
+\section{Trích xuất thông tin pickup}
+
+Chỉ đọc email shipper gửi đến Baylink. Các nguồn được đọc theo thứ tự cố định, nguồn sau chỉ điền
+chỗ nguồn trước để trống.
+
+\begin{figure}[ht]
+\centering
+\begin{tikzpicture}[node distance=6mm]
+  \node[llm] (p1) {Lượt 1: thân thư (Haiku)};
+  \node[llm, below=of p1] (p1b) {Đọc lại bằng Sonnet nếu không qua kiểm tra};
+  \node[llm, below=of p1b] (p2) {Lượt 2: PDF đính kèm (Sonnet), chỉ khi thiếu trường bắt buộc};
+  \node[llm, below=of p2] (p3) {Lượt 3: chữ ký (Haiku), chỉ địa chỉ và liên hệ};
+  \node[human, below=of p3] (ask) {Còn thiếu: hỏi người dùng};
+  \draw[arr] (p1) -- (p1b);
+  \draw[arr] (p1b) -- (p2);
+  \draw[arr] (p2) -- (p3);
+  \draw[arr] (p3) -- (ask);
+\end{tikzpicture}
+\caption{Các lượt trích xuất. Code kiểm tra và gộp sau mỗi lượt.}
+\end{figure}
+
+\begin{itemize}
+  \item Mỗi giá trị kèm số email nguồn và câu trích. Code kiểm tra câu trích có trong email đó,
+        nếu không thì đánh dấu chưa đối chiếu.
+  \item Code kiểm ZIP, bang, số dương, đổi đơn vị, tính tổng cân và ghi mâu thuẫn khi lệch quá 5\%
+        so với tổng ghi trong thư.
+  \item Lượt 1 chuyển sang Sonnet khi thiếu trường bắt buộc, có mâu thuẫn, có câu trích không khớp,
+        hoặc lượt Haiku lỗi. Sonnet lỗi thì giữ kết quả Haiku.
+  \item Tối đa năm file PDF, mỗi file 10\,MB, bỏ trùng theo SHA-256. Cách đọc chứng từ nằm trong
+        một file Markdown người dùng sửa được.
+  \item Phiên model không có công cụ và không nạp cấu hình: nội dung email là dữ liệu, không phải
+        chỉ thị.
+\end{itemize}
+
+Kho giao hàng được tìm mà không dùng AI: đọc sân bay đi trong bảng báo giá ở email của đại lý rồi
+tra bảng kho.
+
+\textbf{Hạn chế.} Chưa đo được độ đúng; mới thử nghiệm trên hai lô (AE-49489, AE-49379). Đặc biệt,
+câu trả lời Haiku sai nhưng qua hết kiểm tra sẽ không được chuyển lên Sonnet.
+
+\section{Lấy giá}
+
+Dữ liệu điền form lấy từ kết quả trích xuất, ZIP giao lấy từ bảng kho, freight class tính từ tỷ
+trọng và sửa được. Thiếu trường bắt buộc, hoặc hàng nguy hiểm, thì không hỏi giá.
+
+Mỗi web có một adapter Playwright. Trước khi gửi, adapter đọc lại các ô đã điền và so với yêu cầu.
+Khi một bước hỏng, agent dự phòng làm tiếp:
+
+\begin{itemize}
+  \item Model không có công cụ. Mỗi lượt nhận mô tả trang và trả một thao tác; code kiểm tra rồi
+        mới thực hiện.
+  \item Khi điền, model chỉ nêu tên trường của yêu cầu; code nhập giá trị.
+  \item Chỉ bấm được nút trong danh sách cho phép. Chữ liên quan đến book và thanh toán luôn bị
+        chặn. Rời khỏi tên miền của web thì dừng. Không điền được ô mật khẩu.
+  \item Giá agent trả về chỉ được nhận khi thấy đúng nguyên văn trên trang.
+  \item Tối đa 20 thao tác mỗi web mỗi lần.
+  \item Bắt đầu bằng Haiku, chuyển sang Sonnet ngay lần hỏng đầu tiên.
+\end{itemize}
+
+Cả ba web đã chạy trọn vẹn. Trên một lô, kết quả là 20, 24 và 8 mức giá. Agent dự phòng đã được thử
+bằng Sonnet bằng cách cố tình làm hỏng nút trên hai web; \textbf{chưa thử trên web thật với Haiku}.
+Gặp 2FA, CAPTCHA hoặc sai mật khẩu thì dừng, báo người dùng và không thử lại.
+
+\section{Giám sát, chất lượng và bảo mật}
+
+\textbf{Theo dõi.} Langfuse tự host ghi token, chi phí ước tính và thời gian theo bước và theo lô.
+Không gửi prompt, email, câu trả lời hay thông điệp lỗi vào đó.
+
+\textbf{Cổng chất lượng.} \texttt{ruff format --check}, \texttt{ruff check}, \texttt{mypy} và
+\texttt{pytest}, chạy lại trên CI cùng với build Docker và kiểm tra ghi chú tiến độ. Mã nguồn
+khoảng 12.000 dòng, test khoảng 16.600 dòng; lần chạy gần nhất 1.316 test đạt, 140 bỏ qua (test
+tích hợp cần database thử). Module xác định được phát triển test trước theo spec; module AI đo bằng
+eval.
+
+\textbf{Bảo mật.} Bí mật nằm trong \texttt{.env}; bảng tra nhóm và bảng kho không commit. Database
+và web chỉ mở trên máy tại chỗ. Web chưa có đăng nhập nên không được đưa ra mạng ở trạng thái này.
+
+\section{Rủi ro}
+
+\begin{table}[ht]
+\centering
+\begin{tabularx}{\textwidth}{YY}
+\toprule
+\textbf{Rủi ro hoặc giới hạn} & \textbf{Hướng xử lý} \\
+\midrule
+Bộ giữ riêng còn nhỏ & Duyệt và giữ riêng thêm lô trước khi đổi rubric hay bảng tra \\
+Web broker đổi form & Agent dự phòng; log bước hỏng để sửa adapter \\
+Phiên đăng nhập hết hạn hoặc đòi 2FA & Theo dõi phiên; báo người dùng \\
+Một máy, phải có người đăng nhập & Chốt nơi đặt hệ thống trước khi team phụ thuộc vào nó \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\end{document}
