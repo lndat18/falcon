@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from falcon.agent.quoting.fallback import NOTE, finish_with_agent
+from falcon.agent.tracing import for_shipment
 from falcon.backend.portals.base import Portal, PortalError, QuoteRequest, StepFailed
 from falcon.backend.portals.exfreight import Exfreight
 from falcon.backend.portals.myunishippers import MyUnishippers
@@ -91,7 +92,8 @@ def _quote_one(  # type: ignore[no-untyped-def]
         if not os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
             raise
         logger.warning("%s: %s, gọi agent", portal.site, failed)
-        options = finish_with_agent(page, portal, request, failed.step, model)
+        with for_shipment(request.shipment):
+            options = finish_with_agent(page, portal, request, failed.step, model)
         return options, f"{portal.note} {NOTE}".strip()
 
 

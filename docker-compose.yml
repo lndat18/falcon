@@ -2,6 +2,9 @@
 # Giá trị ${...} được đọc từ file .env cùng thư mục.
 name: falcon
 
+include:
+  - docker-compose.langfuse.yml  # chỉ chạy khi COMPOSE_PROFILES=langfuse
+
 x-app: &app
   build: .
   image: falcon-app:local
@@ -15,6 +18,7 @@ x-app: &app
     DATABASE_URL: postgresql://${POSTGRES_USER:-falcon}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-falcon}
     DATA_DIR: /data
     TZ: ${TZ:-America/New_York}  # múi giờ hiển thị trên web, giống Windows của máy này
+    LANGFUSE_HOST: http://langfuse-web:3000  # trong Docker gọi theo tên service
   volumes:
     - ${DATA_DIR_HOST:?Thêm DATA_DIR_HOST vào file .env}:/data
     # Thư mục config (có parties.toml, nằm ngoài repo, xem parties.example.toml). Mount cả thư mục,
@@ -72,6 +76,7 @@ services:
       DATA_DIR: /data
       TZ: ${TZ:-America/New_York}
       CLAUDE_CONFIG_DIR: /tmp/claude  # uid này không có thư mục home trong image
+      LANGFUSE_HOST: http://langfuse-web:3000
     depends_on:
       migrate: {condition: service_completed_successfully}
 
@@ -87,6 +92,7 @@ services:
       DATA_DIR: /data
       TZ: ${TZ:-America/New_York}
       CLAUDE_CONFIG_DIR: /tmp/claude  # uid này không có thư mục home trong image
+      LANGFUSE_HOST: http://langfuse-web:3000
     depends_on:
       migrate: {condition: service_completed_successfully}
 

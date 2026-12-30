@@ -15,6 +15,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
 from pydantic import BaseModel, Field
 
 from falcon.agent.extraction.thread_builder import CleanEmail, render_email
+from falcon.agent.tracing import traced
 
 DEFAULT_MODEL = "haiku"
 
@@ -89,7 +90,8 @@ async def summarize_email(email: CleanEmail, model: str = DEFAULT_MODEL) -> Emai
             output_format={"type": "json_schema", "schema": EmailDigest.model_json_schema()},
         )
         result: ResultMessage | None = None
-        async for message in query(prompt=render_email(email), options=options):
+        stream = query(prompt=render_email(email), options=options)
+        async for message in traced("digest.email", model, stream):
             if isinstance(message, ResultMessage):
                 result = message
     if result is None or result.is_error or result.structured_output is None:
