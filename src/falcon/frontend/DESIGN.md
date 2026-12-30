@@ -6,6 +6,8 @@ Web nội bộ cho nhân viên Baylink đọc email theo lô cả ngày. Hướn
 
 `.app` = sidebar trái + `main`. Sidebar (`<nav aria-label="Main">`): logo, Shipments, Search (mở bảng lệnh), Shortcuts (mở bảng phím tắt), cuối là trạng thái sync. Rộng 220px ở trang danh sách; **icon-only 64px** ở trang chi tiết (class `collapsed`, để dành chiều ngang cho hai khung) và ở màn <900px (chữ vẫn có cho trình đọc màn hình). Chỉ liệt kê mục có thật. Trang danh sách: tiêu đề, hàng 4 thẻ KPI, ô lọc + mật độ, bảng trong thẻ trắng. Trang chi tiết: topbar thẻ + hai thẻ (danh sách mail, nội dung) trên nền xám.
 
+Topbar trang chi tiết lô có hai hàng. Hàng 1 là lô: quay lại, mã lô, số email, việc với hộp thư (đã đọc, nền tối), cụm duyệt nhãn và cụm tab chức năng (`Email`, `Pickup`); chức năng mới của lô (Booking, AWB...) thêm thành tab ở đây, nội dung thay chỗ khung đọc. Hàng 2 là công cụ cho email: ô tìm và lọc nhóm. Mỗi topbar chỉ một nút chính (nền accent) cho hành động, còn lại là nút phụ.
+
 Thẻ KPI (chỉ ở trang Shipments) là số thật đếm từ database cho tuần này, kèm số của cả tuần trước (`week_stats`): lô mới, lô hoạt động, email, email chưa có mã. Không có phần trăm tăng giảm, biểu đồ hay số suy đoán: tuần này chưa hết. Hai trang danh sách gom theo tuần (`weekly.py`), tuần cũ thu gọn; xem `weekly_spec.md`.
 
 ## Token (`:root` trong `templates/base.html`, dùng `light-dark()` nên tự theo chế độ sáng/tối của hệ điều hành)
