@@ -20,6 +20,7 @@ from falcon.agent.classification.email_input import (
 )
 from falcon.agent.classification.lookback import MAX_LOOKBACK, lookback_chain
 from falcon.agent.classification.rubric import Rubric
+from falcon.agent.tracing import traced
 from falcon.backend.shipments.models import EmailView, SignatureFields
 from falcon.backend.shipments.parties import PartyDirectory
 
@@ -261,7 +262,8 @@ async def _call_claude(prompt_text: str, model: str, system_prompt: str) -> Emai
             output_format={"type": "json_schema", "schema": EmailVerdict.model_json_schema()},
         )
         result: ResultMessage | None = None
-        async for message in query(prompt=prompt_text, options=options):
+        stream = query(prompt=prompt_text, options=options)
+        async for message in traced("classify.email", model, stream):
             if isinstance(message, ResultMessage):
                 result = message
     if result is None or result.is_error or result.structured_output is None:

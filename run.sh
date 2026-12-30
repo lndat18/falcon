@@ -11,8 +11,24 @@ case "${1:-help}" in
   status)  docker compose ps ;;                                   # xem container nào đang chạy
   logs)    docker compose logs --tail 30 "${2:-sync}" ;;          # xem log (mặc định: sync). VD: ./run.sh logs classify
   quotes)  uv run falcon quotes run --loop "${@:2}" ;;          # lấy giá trên web khi bấm "Lấy giá" (chạy ngoài Docker)
+  langfuse-env)                                                   # in biến Langfuse, chạy đúng một lần
+    r() { openssl rand -hex "$1"; }
+    cat <<EOF
+
+# Langfuse self-host (docker-compose.langfuse.yml). Đăng nhập: admin@falcon.local
+COMPOSE_PROFILES=langfuse
+LANGFUSE_HOST=http://localhost:3000
+LANGFUSE_PUBLIC_KEY=pk-lf-$(r 16)
+LANGFUSE_SECRET_KEY=sk-lf-$(r 16)
+LANGFUSE_ADMIN_PASSWORD=$(r 12)
+LANGFUSE_DB_PASSWORD=$(r 24)
+LANGFUSE_SALT=$(r 16)
+LANGFUSE_NEXTAUTH_SECRET=$(r 32)
+LANGFUSE_ENCRYPTION_KEY=$(r 32)
+EOF
+    ;;
   sync)    docker compose exec sync falcon sync ;;                # sync ngay, không chờ 5 phút
   *)
-    echo "Dùng: ./run.sh <up|build|down|fix|status|logs [tên]|sync|quotes>"
+    echo "Dùng: ./run.sh <up|build|down|fix|status|logs [tên]|sync|quotes|langfuse-env>"
     ;;
 esac

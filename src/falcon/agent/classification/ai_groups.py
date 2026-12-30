@@ -21,6 +21,7 @@ from falcon.agent.classification.email_classifier import (
     classify_email,
 )
 from falcon.agent.classification.rubric import Rubric
+from falcon.agent.tracing import for_shipment
 from falcon.backend.shipments.ai_groups import AiGroup, AiGroupRepository
 from falcon.backend.shipments.gold import GoldRepository
 from falcon.backend.shipments.models import EmailView, SignatureFields
@@ -133,15 +134,16 @@ async def run_jobs(
         while queue and not summary.aborted:
             job = queue.popleft()
             try:
-                result = await classify_email(
-                    job.email_id,
-                    job.emails,
-                    directory,
-                    model=model,
-                    classify_fn=classify_fn,
-                    rubric=rubric,
-                    signatures=signatures,
-                )
+                with for_shipment(job.code):
+                    result = await classify_email(
+                        job.email_id,
+                        job.emails,
+                        directory,
+                        model=model,
+                        classify_fn=classify_fn,
+                        rubric=rubric,
+                        signatures=signatures,
+                    )
             except Exception as exc:  # noqa: BLE001 - một email lỗi không được dừng cả lượt
                 errors.append(_error_group(job.email_id, exc, model, rubric))
                 summary.error += 1

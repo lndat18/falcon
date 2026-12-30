@@ -17,6 +17,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
 from pydantic import BaseModel, Field
 
 from falcon.agent.extraction.thread_builder import build_extraction_input, render_email
+from falcon.agent.tracing import for_shipment, traced
 from falcon.backend.shipments.ai_groups import AiGroup
 from falcon.backend.shipments.models import EmailView, ShipmentDetail, SignatureFields
 from falcon.backend.shipments.parties import Channel, Direction, PartyDirectory, group_email
@@ -446,12 +447,22 @@ async def call_claude(
             cwd=empty_dir,
             output_format={"type": "json_schema", "schema": RawPickup.model_json_schema()},
         )
-        async for message in query(prompt=messages(), options=options):
+        stream = query(prompt=messages(), options=options)
+        async for message in traced(_step_name(system), model, stream):
             if isinstance(message, ResultMessage):
                 result = message
     if result is None or result.is_error or not isinstance(result.structured_output, dict):
         raise RuntimeError("Claude không trả kết quả theo khuôn")
     return result.structured_output
+
+
+def _step_name(system: str) -> str:
+    """Tên bước ghi Langfuse, suy từ system prompt (tracing_spec.md)."""
+    if system == _EMAIL_SYSTEM:
+        return "pickup.email"
+    if system == _SIGNATURE_SYSTEM:
+        return "pickup.signatures"
+    return "pickup.documents"
 
 
 async def extract_pickup(
@@ -471,25 +482,28 @@ async def extract_pickup(
         RuntimeError: Lượt đọc email lỗi.
 
     """
-    texts = {data.email_ids[n]: text for n, text in data.email_texts.items()}
-    try:
-        reply = await call(_EMAIL_SYSTEM, data.prompt, [], model)
-        info = check_values(_to_info(RawPickup.model_validate(reply), data.email_ids, None), texts)
-    except Exception as exc:
-        # Thông báo lỗi gốc có thể chép nội dung email nên chỉ giữ tên loại lỗi.
-        raise RuntimeError(f"Không trích xuất được {data.code}: {type(exc).__name__}") from None
+    with for_shipment(data.code):
+        texts = {data.email_ids[n]: text for n, text in data.email_texts.items()}
+        try:
+            reply = await call(_EMAIL_SYSTEM, data.prompt, [], model)
+            info = check_values(
+                _to_info(RawPickup.model_validate(reply), data.email_ids, None), texts
+            )
+        except Exception as exc:
+            # Thông báo lỗi gốc có thể chép nội dung email nên chỉ giữ tên loại lỗi.
+            raise RuntimeError(f"Không trích xuất được {data.code}: {type(exc).__name__}") from None
 
-    missing = missing_required(info)
-    if missing and data.documents:
-        info = await _fill_from_documents(info, data, missing, model, call)
-    if data.signature_prompt and any(getattr(info, n) is None for n in _SIGNATURE_TRIGGERS):
-        info = await _fill_from_signatures(info, data, model, call)
-    return info.model_copy(
-        update={
-            "missing": missing_required(info),
-            "skipped_files": info.skipped_files + data.skipped_files,
-        }
-    )
+        missing = missing_required(info)
+        if missing and data.documents:
+            info = await _fill_from_documents(info, data, missing, model, call)
+        if data.signature_prompt and any(getattr(info, n) is None for n in _SIGNATURE_TRIGGERS):
+            info = await _fill_from_signatures(info, data, model, call)
+        return info.model_copy(
+            update={
+                "missing": missing_required(info),
+                "skipped_files": info.skipped_files + data.skipped_files,
+            }
+        )
 
 
 async def _fill_from_documents(
