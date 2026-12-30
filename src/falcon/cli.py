@@ -239,7 +239,7 @@ def quotes_import(
 @quotes_app.command("run")
 def quotes_run(
     loop: Annotated[bool, typer.Option("--loop", help="Chờ yêu cầu mới, hỏi mỗi 5 giây.")] = False,
-    show: Annotated[bool, typer.Option("--show", help="Không thu nhỏ cửa sổ Chrome.")] = False,
+    minimize: Annotated[bool, typer.Option("--minimize", help="Thu nhỏ cửa sổ Chrome.")] = False,
     model: Annotated[str, typer.Option("--model", help="Model dự phòng.")] = FALLBACK_MODEL,
 ) -> None:
     """Lấy giá trên web cho các yêu cầu bấm từ app (quoting_spec.md). Chạy ngoài Docker.
@@ -265,7 +265,7 @@ def quotes_run(
             try:
                 while True:
                     _process_quote_requests(
-                        browser, database.database_url, data_dir, model, show=show
+                        browser, database.database_url, data_dir, model, minimize=minimize
                     )
                     if not loop:
                         return
@@ -275,7 +275,7 @@ def quotes_run(
 
 
 def _process_quote_requests(
-    browser: Browser, database_url: str, data_dir: Path, model: str, *, show: bool
+    browser: Browser, database_url: str, data_dir: Path, model: str, *, minimize: bool
 ) -> None:
     """Làm lần lượt cho đến khi hết yêu cầu đang chờ."""
     while True:
@@ -285,7 +285,7 @@ def _process_quote_requests(
             return
         try:
             error = run_request(
-                browser.get(), request, database_url, data_dir, model, minimize=not show
+                browser.get(), request, database_url, data_dir, model, minimize=minimize
             )
         except Exception as exc:  # noqa: BLE001 - không chép thông điệp: có thể chứa bí mật
             error = f"Không lấy được giá: {type(exc).__name__}"

@@ -8,8 +8,8 @@ from unittest.mock import MagicMock
 import pytest
 
 from falcon.agent.quoting.guard import may_click, seen_on_page
-from falcon.agent.quoting.runner import Browser, _capture, _stream
-from falcon.backend.portals.base import freight_class
+from falcon.agent.quoting.runner import Browser, _capture, _stream, run_request
+from falcon.backend.portals.base import PortalError, freight_class
 from falcon.backend.portals.exfreight import parse_rows
 from falcon.backend.portals.myunishippers import parse_offers
 from falcon.backend.portals.shiprite import ShipRite, parse_tokens
@@ -22,7 +22,7 @@ from falcon.backend.shipments.quote_progress import (
     read_progress,
     reset_progress,
 )
-from falcon.backend.shipments.quote_requests import next_business_day, quote_draft
+from falcon.backend.shipments.quote_requests import next_business_day, packaging_type, quote_draft
 from falcon.backend.shipments.warehouses import Warehouse
 
 
@@ -200,3 +200,25 @@ def test_browser_relaunches_after_chrome_is_closed() -> None:
     launched[0].new_page.side_effect = RuntimeError("closed")
     assert browser.get() is not first
     assert len(launched) == 2
+
+
+def test_tabs_stay_open_for_debugging(tmp_path: Path) -> None:
+    pages = [MagicMock(), MagicMock()]
+    context = MagicMock()
+    context.new_page.side_effect = pages
+    portals = [MagicMock(site=name, url=ShipRite.url) for name in ("A", "B")]
+    for portal in portals:
+        portal.open.side_effect = PortalError("lỗi")
+
+    run_request(context, MagicMock(shipment="AE-1"), "", tmp_path, "", portals, minimize=False)
+
+    for page in pages:
+        page.close.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("Wooden Crate", "Crate"), ("boxes", "Box"), ("PALLETS", "Pallet"), ("Gaylords", "Gaylord")],
+)
+def test_packaging_uses_the_general_type(text: str, expected: str) -> None:
+    assert packaging_type(text) == expected

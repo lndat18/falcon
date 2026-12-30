@@ -170,7 +170,8 @@ def finish_with_agent(
                 raise StepFailed("agent không đọc được giá")
             return options
         if action.action == "give_up":
-            raise StepFailed(failed_step)
+            # Nói rõ agent đã thử, để không tưởng là chưa chuyển cho agent.
+            raise StepFailed(f"{failed_step}, agent đã thử và bỏ cuộc")
         history.append(_perform(page, action, elements, values))
         report(history[-1])
     raise StepFailed("agent quá số thao tác")

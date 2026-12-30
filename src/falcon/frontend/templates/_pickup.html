@@ -69,9 +69,14 @@
 {% endmacro %}
 <div class="pickup-body" data-status="{{ pickup.quote_form.status if pickup.quote_form and pickup.quote_form.status in ("pending", "running") else pickup.status }}">
   <h2>Thông tin pickup</h2>
-  <form method="post" action="/shipments/{{ shipment.code | urlencode }}/pickup">
-    <button type="submit" id="pickup-run"{% if pickup.status in ("pending", "running") %} disabled{% endif %}>{{ "Trích xuất lại" if pickup.has_result else "Trích xuất" }}</button>
-  </form>
+  <div class="pickup-actions">
+    <form method="post" action="/shipments/{{ shipment.code | urlencode }}/pickup">
+      <button type="submit" id="pickup-run"{% if pickup.status in ("pending", "running") %} disabled{% endif %}>{{ "Trích xuất lại" if pickup.has_result else "Trích xuất" }}</button>
+    </form>
+    <form method="post" action="/shipments/{{ shipment.code | urlencode }}/pickup/clear" data-confirm="Xóa thông tin pickup và báo giá của {{ shipment.code }} để làm lại từ đầu?">
+      <button type="submit" id="pickup-clear">Xóa pickup</button>
+    </form>
+  </div>
   <p role="status">
     {%- if pickup.status == "pending" %}Đang chờ service extract…
     {%- elif pickup.status == "running" %}Đang trích xuất…

@@ -15,8 +15,8 @@
   .head-tools .channel-tabs { margin-left: 0; }
   .review { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-left: auto; }
   /* Nút phụ (nền thẻ); "Đúng hết" là nút chính duy nhất. */
-  #mark-all button, .holdout-btn:not(.active) { background: var(--card); color: var(--text); border-color: var(--line); }
-  #mark-all button:hover, .holdout-btn:not(.active):hover { border-color: var(--muted); }
+  #mark-all button, .holdout-btn:not(.active), .pickup-body #pickup-clear { background: var(--card); color: var(--text); border-color: var(--line); }
+  #mark-all button:hover, .holdout-btn:not(.active):hover, .pickup-body #pickup-clear:hover { border-color: var(--muted); }
   .holdout-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
   /* Email lệch: nhãn bạn chọn khác nhóm code gán. Làm nổi hàng và cho lọc riêng để duyệt lại. */
   a.row.mismatch { background: var(--c-unknown-bg); box-shadow: inset 3px 0 0 var(--unread); }
@@ -35,6 +35,7 @@
     overflow-wrap: anywhere; font: inherit; background: var(--bg); border-radius: var(--r-ctl); padding: .8rem; }
   /* Khung Thông tin pickup, thay chỗ khung đọc email. */
   .pickup-pane { overflow-y: auto; }
+  .pickup-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
   .pickup-body h3 { margin: 1rem 0 .4rem; font-size: 1rem; }
   .pickup-body dl { justify-content: start; }
   .pickup-body th { position: static; }
@@ -479,6 +480,7 @@
   }
   pickupPanel.addEventListener("submit", (event) => {
     event.preventDefault();
+    if (event.target.dataset.confirm && !confirm(event.target.dataset.confirm)) return;
     event.target.querySelector("button[type=submit]").disabled = true;
     loadPickup("POST", event.target);
   });

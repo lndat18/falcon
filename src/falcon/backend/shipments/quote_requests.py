@@ -18,6 +18,17 @@ from falcon.backend.shipments.pickup import LB_PER_KG, PickupInfo, parse_number,
 _IN_PER_CM = 1 / 2.54
 _NOT_HAZMAT = re.compile(r"\s*(no\b|non|not\b|false|n/?a\b|không)", re.IGNORECASE)
 _NO = re.compile(r"\s*(no\b|non|not\b|false|không)|.*\b(do not|don't|cannot|not)\b", re.IGNORECASE)
+# Danh sách bao bì của các web chỉ có loại chung: "Wooden Crate" phải chọn "Crate".
+_PACKAGING = re.compile(
+    r"\b(pallet|skid|crate|carton|case|box|drum|bundle|bag|bale|pail|cylinder)(?:e?s)?\b",
+    re.IGNORECASE,
+)
+
+
+def packaging_type(text: str) -> str:
+    """Loại bao bì theo tên các web dùng; loại lạ thì giữ nguyên chữ trong email."""
+    known = _PACKAGING.search(text)
+    return known.group(1).title() if known else text.strip().rstrip("s").title()
 
 
 @dataclass(frozen=True)
@@ -61,9 +72,7 @@ def quote_draft(shipment: str, info: PickupInfo, destination: Destination) -> Qu
         if quantity is None or quantity < 1 or quantity != int(quantity):
             missing.append("số kiện")
         fields["quantity"] = int(quantity or 0)
-        fields["packaging"] = (
-            "" if line.packaging is None else line.packaging.value.strip().rstrip("s").title()
-        )
+        fields["packaging"] = "" if line.packaging is None else packaging_type(line.packaging.value)
         if not fields["packaging"]:
             missing.append("bao bì")
         factor = _IN_PER_CM if line.dimension_unit == "cm" else 1

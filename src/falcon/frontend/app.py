@@ -43,7 +43,12 @@ from falcon.backend.shipments.parties_edit import (
     remove_party_entry,
 )
 from falcon.backend.shipments.pickup import PickupRepository
-from falcon.backend.shipments.quote_progress import live_frame, progress_shot, read_progress
+from falcon.backend.shipments.quote_progress import (
+    live_frame,
+    progress_shot,
+    read_progress,
+    reset_progress,
+)
 from falcon.backend.shipments.quote_requests import (
     QuoteDraft,
     QuoteRequestRepository,
@@ -479,6 +484,16 @@ def create_app(
         with pool.connection() as conn:
             detail = load_shipment(conn, code)
             PickupRepository(conn).request(detail.code)
+            return pickup_fragment(request, conn, detail)
+
+    @app.post("/shipments/{code}/pickup/clear", response_class=HTMLResponse)
+    def clear_pickup(request: Request, code: str) -> HTMLResponse:
+        with pool.connection() as conn:
+            detail = load_shipment(conn, code)
+            PickupRepository(conn).clear(detail.code)
+            for path in (data_dir / "quote_shots" / detail.code.upper()).glob("*.png"):
+                path.unlink(missing_ok=True)
+            reset_progress(data_dir, detail.code)
             return pickup_fragment(request, conn, detail)
 
     @app.post("/emails/{email_id}/gold", status_code=204)

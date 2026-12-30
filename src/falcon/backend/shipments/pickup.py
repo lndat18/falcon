@@ -7,7 +7,7 @@ from collections.abc import Collection
 from datetime import datetime, timedelta
 from typing import Literal
 
-from psycopg import Connection
+from psycopg import Connection, sql
 from psycopg.rows import DictRow
 from psycopg.types.json import Jsonb
 from pydantic import BaseModel, Field
@@ -292,6 +292,24 @@ class PickupRepository:
             "WHERE s.id = r.shipment_id AND s.code = %s",
             (error, code.upper()),
         )
+
+    def clear(self, code: str) -> None:
+        """Bỏ kết quả trích xuất, giá đã hỏi và mọi yêu cầu của shipment để làm lại từ đầu.
+
+        Email và nhãn giữ nguyên.
+        """
+        shipment_id = self._shipment_id(code)
+        with self._conn.transaction():
+            for table in (
+                "pickup_extractions",
+                "pickup_requests",
+                "shipment_quotes",
+                "quote_requests",
+            ):
+                self._conn.execute(
+                    sql.SQL("DELETE FROM {} WHERE shipment_id = %s").format(sql.Identifier(table)),
+                    (shipment_id,),
+                )
 
     def _shipment_id(self, code: str) -> int:
         row = self._conn.execute(
