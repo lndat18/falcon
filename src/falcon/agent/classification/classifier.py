@@ -11,6 +11,8 @@ from typing import Literal
 from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
 from pydantic import BaseModel, Field, ValidationError
 
+from falcon.agent.tracing import traced
+
 PROMPT_VERSION = "v1"
 """Tăng khi đổi `SYSTEM_PROMPT` hoặc cách dựng input trong `thread_input`."""
 
@@ -86,7 +88,8 @@ async def classify_with_claude(prompt_text: str, model: str) -> ThreadClassifica
             },
         )
         result: ResultMessage | None = None
-        async for message in query(prompt=prompt_text, options=options):
+        stream = query(prompt=prompt_text, options=options)
+        async for message in traced("classify.thread", model, stream):
             if isinstance(message, ResultMessage):
                 result = message
     if result is None or result.is_error or result.structured_output is None:

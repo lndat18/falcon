@@ -79,6 +79,7 @@ Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature
 - Báo giá trucker (`backend/shipments/quotes_spec.md`): bảng `shipment_quotes`; mục "Báo giá" trong khung Pickup gộp giá các web, rẻ trước, ghi "gợi ý" cạnh trucker có trong `config/truckers.toml` (chỉ được gợi ý các hãng này; chưa tự chọn mức giá), kèm ảnh trang kết quả từng web để đối chiếu; `falcon quotes import` nạp tay.
 - Tự lấy giá (`agent/quoting/quoting_spec.md`): nút "Lấy giá" (chọn ngày lấy, class, xếp chồng) ghi `quote_requests`; `./run.sh up|build` tự bật `falcon quotes run --loop` chạy nền (ngoài Docker vì cần Chrome có cửa sổ, log `var/quotes.log`, Chrome bị đóng thì tự mở lại) tự đăng nhập bằng tài khoản trong `.env`, điền form trên myUnishippers, Exfreight, ShipRite; code kẹt thì agent làm tiếp (không bấm được book/pay). Đã chạy thật cả 3 web (AE-49489). Ô "Tiến trình ↗" trên web mở cửa sổ nổi hiện từng bước (Code hay Agent) kèm ảnh của lần lấy gần nhất (`shipments/quote_progress.py`). Chưa làm lô nhiều nhóm kiện, hàng nguy hiểm, dịch vụ thêm.
 - Pickup chỉ đọc email do shipper gửi đến (không đọc thư Baylink gửi).
+- Theo dõi LLM (`agent/tracing_spec.md`): token, chi phí ước tính, thời gian của từng lượt gọi, theo bước và shipment, trên Langfuse self-host (`docker-compose.langfuse.yml`, bật bằng `./run.sh langfuse-env >> .env` rồi `./run.sh build`, mở `http://localhost:3000`). Chỉ gửi số liệu, không gửi prompt, email hay câu trả lời.
 
 **Đang làm và việc kế tiếp** (số bước theo bảng "Mục tiêu dự án")
 
@@ -115,6 +116,7 @@ src/falcon/
     portals/          # điều khiển web báo giá bằng Playwright (không LLM)
   frontend/           # web UI xem mail, tab theo nhóm (mỗi email một nhóm, xếp theo ngày)
   agent/
+    tracing.py        # số liệu các lượt gọi LLM gửi Langfuse (tracing_spec.md)
     cleaning/         # làm sạch thân email, chữ ký, mẫu thư cố định (dùng chung)
     extraction/       # input và digest cho trích xuất (threading_spec.md); pickup.py: trích xuất thông tin book trucker (pickup_extraction_spec.md)
     quoting/          # lấy giá: chạy portal, agent dự phòng (quoting_spec.md)

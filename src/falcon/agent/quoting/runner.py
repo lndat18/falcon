@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from falcon.agent.quoting.fallback import NOTE, finish_with_agent
+from falcon.agent.tracing import for_shipment
 from falcon.backend.portals.base import (
     LoginFailed,
     Portal,
@@ -221,14 +222,15 @@ def _quote_one(  # type: ignore[no-untyped-def]
             raise
         logger.warning("%s: %s, gọi agent", portal.site, failed)
         report("code", f"kẹt ở bước {failed.step}, chuyển cho Agent", True)
-        options = finish_with_agent(
-            page,
-            portal,
-            request,
-            failed.step,
-            model,
-            report=lambda text: report("agent", text, True),
-        )
+        with for_shipment(request.shipment):
+            options = finish_with_agent(
+                page,
+                portal,
+                request,
+                failed.step,
+                model,
+                report=lambda text: report("agent", text, True),
+            )
         return options, f"{portal.note} {NOTE}".strip()
 
 

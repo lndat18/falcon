@@ -11,6 +11,7 @@ from pydantic import BaseModel, ValidationError
 
 from falcon.agent.cleaning.parts import split_parts
 from falcon.agent.cleaning.signature import block_key, verify_fields
+from falcon.agent.tracing import traced
 from falcon.backend.shipments.models import EmailView, SignatureFields
 
 ExtractFn = Callable[[str, str], Awaitable[SignatureFields]]
@@ -118,7 +119,8 @@ async def extract_with_claude(block: str, model: str) -> SignatureFields:
             output_format={"type": "json_schema", "schema": SignatureFields.model_json_schema()},
         )
         result: ResultMessage | None = None
-        async for message in query(prompt=block, options=options):
+        stream = query(prompt=block, options=options)
+        async for message in traced("clean.signature", model, stream):
             if isinstance(message, ResultMessage):
                 result = message
     if result is None or result.is_error or result.structured_output is None:

@@ -1,6 +1,7 @@
 """Agent làm tiếp khi code kẹt: mỗi lượt xem trang, trả một thao tác; code kiểm rồi mới làm."""
 
 import asyncio
+import contextvars
 import json
 import logging
 from collections.abc import Callable
@@ -11,6 +12,7 @@ from claude_agent_sdk import ClaudeAgentOptions, ResultMessage, query
 from pydantic import BaseModel
 
 from falcon.agent.quoting.guard import may_click, seen_on_page
+from falcon.agent.tracing import traced
 from falcon.backend.portals.base import Portal, QuoteRequest, StepFailed, number
 from falcon.backend.shipments.quotes import QuoteOption
 
@@ -98,7 +100,8 @@ async def _ask(prompt: str, model: str) -> Action:
     )
     action = None
     # Đọc hết luồng: thoát giữa chừng làm SDK báo lỗi khi đóng generator.
-    async for message in query(prompt=prompt, options=options):
+    stream = query(prompt=prompt, options=options)
+    async for message in traced("quote.agent", model, stream):
         if isinstance(message, ResultMessage) and message.structured_output is not None:
             action = Action.model_validate(message.structured_output)
     if action is None:
@@ -109,7 +112,9 @@ async def _ask(prompt: str, model: str) -> Action:
 def _decide(prompt: str, model: str) -> Action:
     """Gọi model ở luồng riêng: luồng này đang chạy vòng lặp sự kiện của Playwright."""
     with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(asyncio.run, _ask(prompt, model)).result()
+        # Luồng mới không tự mang theo ContextVar (mã shipment cho Langfuse).
+        context = contextvars.copy_context()
+        return pool.submit(context.run, asyncio.run, _ask(prompt, model)).result()
 
 
 def finish_with_agent(

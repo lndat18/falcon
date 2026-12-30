@@ -24,6 +24,7 @@ from falcon.agent.classification.rubric import (
     validate_rubric,
     version_number,
 )
+from falcon.agent.tracing import traced
 from falcon.backend.shipments.evaluation import prediction_key
 from falcon.backend.shipments.models import ShipmentDetail, SignatureFields
 from falcon.backend.shipments.parties import (
@@ -293,7 +294,8 @@ async def distill_with_claude(
             output_format={"type": "json_schema", "schema": DistillOutput.model_json_schema()},
         )
         result: ResultMessage | None = None
-        async for message in query(prompt=prompt_text, options=options):
+        stream = query(prompt=prompt_text, options=options)
+        async for message in traced("rubric.distill", model, stream):
             if isinstance(message, ResultMessage):
                 result = message
     if result is None or result.is_error or result.structured_output is None:

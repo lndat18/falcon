@@ -76,6 +76,7 @@ from falcon.agent.extraction.pickup import (
 from falcon.agent.extraction.thread_builder import build_extraction_input
 from falcon.agent.quoting.fallback import FALLBACK_MODEL
 from falcon.agent.quoting.runner import Browser, run_request
+from falcon.agent.tracing import for_shipment
 from falcon.backend import (
     DatabaseConfig,
     ImapConfig,
@@ -753,15 +754,16 @@ async def _run_llm_eval(
 
     async def run(job: _LlmJob) -> EvalItem:
         async with slots:
-            result = await classify_email(
-                job.email_id,
-                job.emails,
-                directory,
-                model=model,
-                classify_fn=classify_fn,
-                blocks=job.blocks,
-                rubric=rubric,
-            )
+            with for_shipment(job.code):
+                result = await classify_email(
+                    job.email_id,
+                    job.emails,
+                    directory,
+                    model=model,
+                    classify_fn=classify_fn,
+                    blocks=job.blocks,
+                    rubric=rubric,
+                )
         return EvalItem(
             code=job.code,
             number=job.number,
