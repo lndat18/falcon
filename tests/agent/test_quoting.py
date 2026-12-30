@@ -197,6 +197,6 @@ def test_browser_relaunches_after_chrome_is_closed() -> None:
     first = browser.get()
     assert browser.get() is first
 
-    first.new_page.side_effect = RuntimeError("closed")
+    launched[0].new_page.side_effect = RuntimeError("closed")
     assert browser.get() is not first
     assert len(launched) == 2
