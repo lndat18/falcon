@@ -1,0 +1,9 @@
+# File phụ do LaTeX sinh ra khi biên dịch
+*.aux
+*.fdb_latexmk
+*.fls
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.pdf
