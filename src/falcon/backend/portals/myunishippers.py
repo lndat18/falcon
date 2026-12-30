@@ -60,21 +60,21 @@ class MyUnishippers(Portal):
 
     def quote(self, page: Page, request: QuoteRequest) -> list[QuoteOption]:
         """Điền form, bấm Get Quote."""
-        step = "chọn bao bì"
+        step = self.report("chọn bao bì")
         try:
             self._choose(page, "handlingUnitTypes", request.packaging)
-            step = "kích thước"
+            step = self.report("kích thước")
             self._fill(page, "numUnits", str(request.quantity))
             self._choose(page, "stackable", "Yes" if request.stackable else "No")
             self._fill(page, "length", number(request.length_in))
             self._fill(page, "width", number(request.width_in))
             self._fill(page, "height", number(request.height_in))
-            step = "cân và class"
+            step = self.report("cân và class")
             self._choose(page, "commodityClass", request.freight_class)
             self._fill(page, "weight", number(request.total_weight_lb))
-            step = "ngày lấy"
+            step = self.report("ngày lấy")
             self._fill(page, "shippingDate", request.ship_date.strftime(self.date_format))
-            step = "địa chỉ"
+            step = self.report("địa chỉ")
             page.get_by_text("Clear All", exact=True).first.click()  # không phải thẻ button
             postal = page.locator("mat-form-field", has_text="Postal Code").locator("input")
             for index, zip_code in enumerate((request.origin_zip, request.dest_zip)):
@@ -84,7 +84,7 @@ class MyUnishippers(Portal):
                 page.keyboard.press("Escape")
                 if postal.nth(index).input_value() != zip_code:
                     raise StepFailed("kiểm ZIP")
-            step = "lấy giá"
+            step = self.report("lấy giá")
             with page.expect_response(
                 lambda r: "/svc/shopFlow" in r.url, timeout=90_000
             ) as response:

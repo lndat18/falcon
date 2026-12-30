@@ -59,28 +59,28 @@ class Exfreight(Portal):
 
     def quote(self, page: Page, request: QuoteRequest) -> list[QuoteOption]:
         """Get a Quote → điền → Choose Services → Get Rating."""
-        step = "mở form"
+        step = self.report("mở form")
         try:
             page.locator(self.form_marker).first.click()
             page.wait_for_selector("#pickup0", timeout=30_000)
-            step = "ngày lấy"
+            step = self.report("ngày lấy")
             day = page.get_by_placeholder("Ship Day (YYYY-MM-DD)")
             day.fill(request.ship_date.strftime(self.date_format))
-            step = "địa chỉ"
+            step = self.report("địa chỉ")
             for selector, zip_code in (
                 ("#pickup0", request.origin_zip),
                 ("#delivery0", request.dest_zip),
             ):
                 page.locator(selector).press_sequentially(zip_code, delay=100)
                 page.get_by_role("listitem").filter(has_text=zip_code).first.click()
-            step = "kiện hàng"
+            step = self.report("kiện hàng")
             self._field(page, "Commodity description").fill(request.description)
             self._field(page, "Quantity").fill(str(request.quantity))
             self._field(page, "Length").fill(number(request.length_in))
             self._field(page, "Width").fill(number(request.width_in))
             self._field(page, "Height").fill(number(request.height_in))
             self._field(page, "Combined Wt.").fill(number(request.total_weight_lb))
-            step = "lấy giá"
+            step = self.report("lấy giá")
             page.get_by_role("button", name="Choose Services").click()
             page.get_by_role("button", name="Get Rating").click()
             page.wait_for_url(re.compile("select_quote"), timeout=90_000)

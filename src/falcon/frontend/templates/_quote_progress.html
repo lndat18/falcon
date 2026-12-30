@@ -1,0 +1,17 @@
+{# Tiến trình lần lấy giá gần nhất (quoting_spec.md). Chữ của bước có thể lấy từ web ngoài: chỉ in qua autoescape. #}
+{% set base = "/shipments/" ~ (shipment.code | urlencode) ~ "/quote-progress/" %}
+<h3>Tiến trình</h3>
+{% if status == "running" %}
+<p class="muted">Trực tiếp từ Chrome{% if steps %}: {{ steps[-1].site }}, {{ steps[-1].text }}{% endif %} (không chiếu lúc đăng nhập)</p>
+<div id="quote-live" data-src="/shipments/{{ shipment.code | urlencode }}/quote-live"></div>
+{% endif %}
+{% if not steps %}
+<p class="muted">{{ "Đang chờ chương trình lấy giá, chưa có bước nào." if status == "pending" else "Chưa có lần lấy giá nào được ghi lại." }}</p>
+{% else %}
+{% if latest and status != "running" %}<p class="muted">Màn hình mới nhất: {{ latest.site }}, {{ latest.text }}</p>
+<a href="{{ base ~ latest.shot }}" target="_blank" rel="noopener"><img class="quote-shot" src="{{ base ~ latest.shot }}" alt="Màn hình mới nhất: {{ latest.site }}, {{ latest.text }}"></a>{% endif %}
+<table>
+  <thead><tr><th>Web</th><th>Ai làm</th><th>Bước</th><th class="num">Giây</th><th>Ảnh</th></tr></thead>
+  <tbody>{% for s in steps %}<tr><td>{{ s.site }}</td><td>{{ "Agent" if s.actor == "agent" else "Code" }}</td><td>{{ s.text }}</td><td class="num">{{ (s.at - steps[0].at).total_seconds() | int }}</td><td>{% if s.shot %}<a href="{{ base ~ s.shot }}" target="_blank" rel="noopener">xem</a>{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}

@@ -140,3 +140,11 @@ Thư viện mới: `playwright` (dùng Chrome cài sẵn, `channel="chrome"`).
 - 2026-12-29 (sau khi user sửa tài khoản): myUnishippers chạy thật được. Hai chỗ phải sửa: nhãn
   nổi đè lên ô chọn nên mở danh sách bằng phím Enter; "Clear All" không phải thẻ button nên tìm
   theo chữ. Cả 3 web qua `falcon quotes run`: 20, 24, 8 giá.
+- 2026-12-29: nút "Xem tiến trình" trong mục Báo giá: từng bước theo web, ghi Code hay Agent, kèm ảnh
+  (`DATA_DIR/quote_progress/<mã>/`, chỉ giữ lần gần nhất). Không chụp trang đăng nhập.
+- 2026-12-29: khi đang chạy, khung Tiến trình chiếu trực tiếp Chrome (CDP screencast ghi `live.jpg`,
+  web tải lại mỗi 0,25 giây); tạm ngừng ở bước đăng nhập (user yêu cầu).
+- 2026-12-29: "Xem tiến trình" đổi thành ô nhỏ "Tiến trình ↗" (kèm trạng thái đang chờ/đang chạy), bấm mở cửa sổ
+  nổi; `Esc`, nút Đóng hoặc bấm ra nền để đóng (user chọn).
+- 2026-12-30: user chỉ muốn chạy build: `./run.sh up|build` tự (khởi động lại) chương trình lấy giá chạy nền,
+  `down` tắt; Chrome bị đóng thì lần lấy giá sau tự mở lại.

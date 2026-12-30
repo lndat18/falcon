@@ -41,7 +41,14 @@
   .pickup-body summary { cursor: pointer; }
   .pickup-body #quote-form { display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: center; }
   .pickup-body #quote-form input, .pickup-body #quote-form select { width: auto; font: inherit; padding: .45rem .8rem; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--card); color: var(--text); }
-  .pickup-body .quote-shot { display: block; max-width: 100%; height: auto; }
+  .quote-shot { display: block; max-width: 100%; height: auto; }
+  .quote-shot[hidden] { display: none; }
+  /* Cửa sổ nổi "Tiến trình": kiểu của bảng phím tắt (.kb-dialog), rộng hơn để xem được hình Chrome. */
+  #progress-dialog { width: min(64rem, calc(100vw - 2rem)); max-height: 85vh; overflow: auto; margin: auto; padding: 1rem 1.2rem; }
+  #progress-dialog:not([open]) { display: none; }
+  #progress-dialog::backdrop { background: light-dark(rgb(20 24 30 / .35), rgb(0 0 0 / .55)); }
+  #progress-dialog h3 { margin: 0 0 .4rem; font-size: 1rem; }
+  #progress-dialog th { position: static; }
   .pickup-body ul { margin: 0; padding-left: 1.2rem; overflow-wrap: anywhere; }
 </style>{% endblock %}
 {% block body_class %}fill{% endblock %}
@@ -236,6 +243,10 @@
     </section>
   </section>
 </div>
+<dialog id="progress-dialog" class="kb-dialog" aria-label="Tiến trình lấy giá">
+  <form method="dialog" style="display: flex; justify-content: flex-end"><button>Đóng (Esc)</button></form>
+  <div id="quote-progress"></div>
+</dialog>
 <script>
   // Nhãn chuẩn (classification_eval_spec.md mục 4). Dấu đã duyệt/lệch viết dạng \u để chúng chỉ
   // xuất hiện trong HTML khi có nhãn thật.
@@ -389,6 +400,49 @@
   const pickupToggle = document.getElementById("pickup-toggle");
   const mailView = document.getElementById("mail-view");
   let pickupTimer = null;
+  // Cửa sổ tiến trình nằm ngoài khung pickup nên không bị thay khi khung cập nhật.
+  const progressDialog = document.getElementById("progress-dialog");
+  const progressBox = document.getElementById("quote-progress");
+  // Hình trực tiếp: giữ một thẻ ảnh qua các lần vẽ lại để không nháy.
+  const liveImage = new Image();
+  liveImage.className = "quote-shot";
+  liveImage.alt = "Màn hình Chrome đang lấy giá";
+  liveImage.hidden = true;
+  async function watchLive() {
+    const holder = progressDialog.open && progressBox.querySelector("#quote-live");
+    if (holder) {
+      const res = await fetch(holder.dataset.src, { cache: "no-store" }).catch(() => null);
+      const frame = res && res.status === 200 ? await res.blob().catch(() => null) : null;
+      if (frame) {
+        const old = liveImage.src;
+        liveImage.src = URL.createObjectURL(frame);
+        liveImage.hidden = false;
+        if (old) URL.revokeObjectURL(old);
+      } else liveImage.hidden = true;
+    }
+    setTimeout(watchLive, holder ? 250 : 1000);
+  }
+  watchLive();
+  async function loadProgress() {
+    if (!progressDialog.open) return;
+    const url = pickupPath.replace(/pickup$/, "quote-progress");
+    const res = await fetch(url, { cache: "no-store" }).catch(() => null);
+    progressBox.innerHTML = res && res.ok ? await res.text() : '<p class="muted">Không đọc được tiến trình.</p>';
+    progressBox.querySelector("#quote-live")?.append(liveImage);
+  }
+  pickupPanel.addEventListener("click", (event) => {
+    if (!event.target.closest("#progress-open")) return;
+    progressDialog.showModal();
+    loadProgress();
+  });
+  // Phím trong cửa sổ không được tới phím tắt của trang: Esc chỉ đóng cửa sổ, không về danh sách lô.
+  // Chặn ở window: khung tự làm mới có thể làm focus rơi ra <body>.
+  window.addEventListener("keydown", (event) => { if (progressDialog.open) event.stopPropagation(); }, true);
+  // Bấm ra nền (ngoài cửa sổ) thì đóng.
+  progressDialog.addEventListener("mousedown", (event) => {
+    const box = progressDialog.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) progressDialog.close();
+  });
   function showPickup(open) {
     pickupPanel.hidden = !open;
     pickupToggle.setAttribute("aria-pressed", String(open));
@@ -420,6 +474,7 @@
     const res = await fetch(url, { method, body, cache: "no-store" }).catch(() => null);
     if (res && res.ok) pickupPanel.innerHTML = await res.text();
     else if (method === "POST") alert("Không gửi được yêu cầu. Tải lại trang rồi thử lại.");
+    await loadProgress();
     watchPickup();
   }
   pickupPanel.addEventListener("submit", (event) => {
