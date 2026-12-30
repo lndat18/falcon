@@ -2,15 +2,29 @@
 {% block title %}{{ shipment.code }}{% endblock %}
 {% block head_extra %}<script>try{document.documentElement.dataset.density=localStorage.getItem("falcon.density")||"normal"}catch(e){document.documentElement.dataset.density="normal"}</script>
 <style>
-  /* Nút Giữ riêng, Pickup đang bật. */
-  .holdout-btn.active, .pickup-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  /* Đầu trang: hàng 1 là lô và các chức năng của lô, hàng 2 là công cụ cho email. */
+  .topbar.shipment-head { flex-direction: column; align-items: stretch; gap: 0; padding: 0 1rem; }
+  .head-row { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .75rem; padding: .5rem 0; }
+  .head-row button, .head-row input { padding-block: .3rem; font-size: .85rem; }
+  .unread-part:has(#unread-total:empty) { display: none; }
+  .head-tools { border-top: 1px solid var(--line); }
+  .view-tabs { display: inline-flex; flex-wrap: wrap; gap: .2rem; padding: .2rem;
+               background: var(--bg); border-radius: var(--r-ctl); }
+  .view-tab { border-color: transparent; background: transparent; font-weight: 600; }
+  .view-tab.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+  .head-tools .channel-tabs { margin-left: 0; }
+  .review { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-left: auto; }
+  /* Nút phụ (nền thẻ); "Đúng hết" là nút chính duy nhất. */
+  #mark-all button, .holdout-btn:not(.active) { background: var(--card); color: var(--text); border-color: var(--line); }
+  #mark-all button:hover, .holdout-btn:not(.active):hover { border-color: var(--muted); }
+  .holdout-btn.active { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
   /* Email lệch: nhãn bạn chọn khác nhóm code gán. Làm nổi hàng và cho lọc riêng để duyệt lại. */
   a.row.mismatch { background: var(--c-unknown-bg); box-shadow: inset 3px 0 0 var(--unread); }
   a.row.mismatch.selected { background: var(--select); }
   .mail-list.mismatch-only a.row:not(.mismatch) { display: none; }
   /* Ô tìm: ẩn hàng không khớp từ khóa. */
   .mail-list a.row.search-miss { display: none; }
-  #mail-search { width: 16rem; }
+  #mail-search { flex: 1 1 10rem; width: auto; max-width: 17rem; }
   /* Dấu nhóm do AI gán hoặc gợi ý. */
   .ai-mark { white-space: nowrap; }
   .ai-note blockquote { margin: .25rem 0 0; padding-left: .6rem; border-left: 2px solid var(--line); }
@@ -74,47 +88,56 @@
 {% set unread_total = shipment.emails | rejectattr("is_read") | list | length %}
 {% set mismatch = namespace(total=0) %}
 {% for e in shipment.emails %}{% if gold.get(e.id) and gold.get(e.id) != channels.channel_by_email.get(e.id, "unknown") %}{% set mismatch.total = mismatch.total + 1 %}{% endif %}{% endfor %}
-<div class="topbar">
-  <a href="/" title="Về danh sách lô (u hoặc Esc)" aria-keyshortcuts="u Escape">&larr; All shipments</a>
-  <h1>{{ shipment.code }}</h1>
-  <span class="muted">{{ email_total }} email{{ "" if email_total == 1 else "s" }}
-    · <strong id="unread-total">{{ (unread_total ~ " unread") if unread_total }}</strong></span>
-  <form id="mark-all" method="post" action="/shipments/{{ shipment.code | urlencode }}/read"
+<div class="topbar shipment-head">
+  <div class="head-row">
+    <a href="/" title="Về danh sách lô (u hoặc Esc)" aria-keyshortcuts="u Escape">&larr; All shipments</a>
+    <h1>{{ shipment.code }}</h1>
+    <span class="muted">{{ email_total }} email{{ "" if email_total == 1 else "s" }}
+      <span class="unread-part">· <strong id="unread-total">{{ (unread_total ~ " unread") if unread_total }}</strong></span></span>
+    <form id="mark-all" method="post" action="/shipments/{{ shipment.code | urlencode }}/read"
         {%- if not unread_total %} hidden{% endif %}>
-    <button type="submit" title="Đánh dấu tất cả đã đọc (Ctrl+K, rồi chọn lệnh)">Mark all as read</button>
-  </form>
-  <span class="muted" id="gold-progress" data-total="{{ email_total }}">Đã duyệt {{ gold | length }}/{{ email_total }}</span>
-  <form id="gold-accept" method="post" action="/shipments/{{ shipment.code | urlencode }}/gold/accept"
-        data-count="{{ accept_count }}" data-ai-count="{{ accept_ai_count }}">
-    <button type="submit" title="Lấy nhóm đang hiện (code hoặc AI gán) làm nhãn cho mọi email chưa duyệt (bỏ qua unknown/conflict)">Đúng hết</button>
-  </form>
-  <form id="gold-holdout" method="post" action="/shipments/{{ shipment.code | urlencode }}/gold/holdout">
-    <input type="hidden" name="holdout" value="{{ 0 if holdout else 1 }}">
-    <button type="submit" class="holdout-btn{{ ' active' if holdout }}" aria-pressed="{{ 'true' if holdout else 'false' }}"
-            title="{{ 'Đang giữ riêng: shipment này chỉ dùng để đo, không tự thêm vào bảng tra. Bấm để bỏ.' if holdout else 'Giữ riêng shipment này làm bài kiểm tra: không tự thêm vào bảng tra, chỉ dùng để đo độ đúng trên dữ liệu chưa từng thấy. Bấm trước khi duyệt.' }}">{{ 'Giữ riêng ✓' if holdout else 'Giữ riêng' }}</button>
-  </form>
-  <button type="button" id="pickup-toggle" class="pickup-btn" aria-pressed="false" aria-controls="pickup-panel"
-          title="Thông tin kiện hàng và địa chỉ lấy hàng để book trucker">Pickup</button>
-  <button type="button" id="mail-dark-toggle" aria-pressed="false"
+      <button type="submit" title="Đánh dấu tất cả đã đọc (Ctrl+K, rồi chọn lệnh)">Mark all as read</button>
+    </form>
+    <button type="button" id="mail-dark-toggle" aria-pressed="false"
           title="Đảo màu thân mail sang nền tối (ảnh cũng bị đảo màu)">Nền tối thân mail</button>
-  <input type="search" id="mail-search" maxlength="64" placeholder="Tìm: #23, người gửi, domain, nội dung"
+    <div class="review" role="group" aria-label="Duyệt nhãn">
+      <span class="muted" id="gold-progress" data-total="{{ email_total }}">Đã duyệt {{ gold | length }}/{{ email_total }}</span>
+      <form id="gold-accept" method="post" action="/shipments/{{ shipment.code | urlencode }}/gold/accept"
+          data-count="{{ accept_count }}" data-ai-count="{{ accept_ai_count }}">
+        <button type="submit" title="Lấy nhóm đang hiện (code hoặc AI gán) làm nhãn cho mọi email chưa duyệt (bỏ qua unknown/conflict)">Đúng hết</button>
+      </form>
+      <form id="gold-holdout" method="post" action="/shipments/{{ shipment.code | urlencode }}/gold/holdout">
+        <input type="hidden" name="holdout" value="{{ 0 if holdout else 1 }}">
+        <button type="submit" class="holdout-btn{{ ' active' if holdout }}" aria-pressed="{{ 'true' if holdout else 'false' }}"
+          title="{{ 'Đang giữ riêng: shipment này chỉ dùng để đo, không tự thêm vào bảng tra. Bấm để bỏ.' if holdout else 'Giữ riêng shipment này làm bài kiểm tra: không tự thêm vào bảng tra, chỉ dùng để đo độ đúng trên dữ liệu chưa từng thấy. Bấm trước khi duyệt.' }}">{{ 'Giữ riêng ✓' if holdout else 'Giữ riêng' }}</button>
+      </form>
+    </div>
+    <div class="view-tabs" role="group" aria-label="Chức năng của lô">
+      <button type="button" id="mail-view" class="view-tab active" aria-pressed="true">Email</button>
+      <button type="button" id="pickup-toggle" class="view-tab pickup-btn" aria-pressed="false" aria-controls="pickup-panel"
+          title="Thông tin kiện hàng và địa chỉ lấy hàng để book trucker">Pickup</button>
+    </div>
+  </div>
+  <div class="head-row head-tools">
+    <input type="search" id="mail-search" maxlength="64" placeholder="Tìm: #23, người gửi, domain, nội dung"
          aria-label="Tìm email trong shipment" title="Lọc danh sách theo số #n, mã email, người gửi/nhận, subject hoặc nội dung; nhiều từ thì phải khớp hết">
-  <span class="channel-tabs" role="group" aria-label="Phân loại theo nhóm">
-    <button type="button" class="channel-btn active" data-channel="" title="Toàn bộ email, xếp theo ngày">
-      All <span class="muted">({{ shipment.emails | length }})</span>
-    </button>
-    {% for tab in channels.tabs %}
-    <button type="button" class="channel-btn" data-channel="{{ tab.key }}"
-            {%- if not tab.email_count %} disabled{% endif %}>
-      {{ tab.label }} <span class="muted">({{ tab.email_count }})</span>
-    </button>
-    {% endfor %}
-    <button type="button" class="channel-btn" id="mismatch-toggle" aria-pressed="false"
-            title="Chỉ hiện email bạn gán khác nhóm đang hiện (hàng đánh dấu đỏ), để duyệt lại"
-            {%- if not mismatch.total %} disabled{% endif %}>
-      Lệch <span class="muted" id="mismatch-count">({{ mismatch.total }})</span>
-    </button>
-  </span>
+    <span class="channel-tabs" role="group" aria-label="Phân loại theo nhóm">
+      <button type="button" class="channel-btn active" data-channel="" title="Toàn bộ email, xếp theo ngày">
+        All <span class="muted">({{ shipment.emails | length }})</span>
+      </button>
+      {% for tab in channels.tabs %}
+      <button type="button" class="channel-btn" data-channel="{{ tab.key }}"
+              {%- if not tab.email_count %} disabled{% endif %}>
+        {{ tab.label }} <span class="muted">({{ tab.email_count }})</span>
+      </button>
+      {% endfor %}
+      <button type="button" class="channel-btn" id="mismatch-toggle" aria-pressed="false"
+              title="Chỉ hiện email bạn gán khác nhóm đang hiện (hàng đánh dấu đỏ), để duyệt lại"
+              {%- if not mismatch.total %} disabled{% endif %}>
+        Lệch <span class="muted" id="mismatch-count">({{ mismatch.total }})</span>
+      </button>
+    </span>
+  </div>
 </div>
 <div class="split">
   <nav class="mail-list" aria-label="Emails">
@@ -364,11 +387,14 @@
   // Khung pickup (pickup_extraction_spec.md mục 6.4): thay chỗ email đang xem, chọn email thì đóng.
   const pickupPanel = document.getElementById("pickup-panel");
   const pickupToggle = document.getElementById("pickup-toggle");
+  const mailView = document.getElementById("mail-view");
   let pickupTimer = null;
   function showPickup(open) {
     pickupPanel.hidden = !open;
     pickupToggle.setAttribute("aria-pressed", String(open));
     pickupToggle.classList.toggle("active", open);
+    mailView.setAttribute("aria-pressed", String(!open));
+    mailView.classList.toggle("active", !open);
     const current = document.querySelector("#by-day a.row.selected")?.dataset.emailId;
     for (const pane of panes) pane.hidden = open || pane.dataset.emailId !== current;
   }
@@ -376,6 +402,7 @@
     if (!pickupPanel.hidden) showPickup(false);
   }
   pickupToggle.addEventListener("click", () => showPickup(pickupPanel.hidden));
+  mailView.addEventListener("click", closePickup);
   // Bấm lại đúng email đang chọn (hash không đổi) cũng phải đóng khung.
   document.addEventListener("click", (event) => {
     if (event.target.closest('a[href^="#email-"]')) closePickup();
