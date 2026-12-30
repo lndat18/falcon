@@ -421,3 +421,16 @@ def test_request_deleted_with_shipment(conn: Connection[DictRow], repo: PickupRe
     count = conn.execute("SELECT count(*) AS n FROM pickup_requests").fetchone()
     assert count is not None
     assert count["n"] == 0
+
+
+def test_clear_removes_requests_of_that_shipment_only(
+    conn: Connection[DictRow], repo: PickupRepository
+) -> None:
+    for code in ("AE-10001", "AE-10002"):
+        _add(conn, code)
+        repo.request(code)
+
+    repo.clear("AE-10001")
+
+    assert repo.get_request("AE-10001") is None
+    assert repo.get_request("AE-10002") is not None

@@ -148,3 +148,9 @@ Thư viện mới: `playwright` (dùng Chrome cài sẵn, `channel="chrome"`).
   nổi; `Esc`, nút Đóng hoặc bấm ra nền để đóng (user chọn).
 - 2026-12-30: user chỉ muốn chạy build: `./run.sh up|build` tự (khởi động lại) chương trình lấy giá chạy nền,
   `down` tắt; Chrome bị đóng thì lần lấy giá sau tự mở lại.
+- 2026-12-30: không đóng tab sau khi lấy giá xong hay lỗi; mỗi web một tab mới, tab cũ để user xem lại và debug
+  (user tự đóng; `./run.sh build` khởi động lại Chrome nên mất các tab).
+- 2026-12-30 (AE-49379): "Wooden Crate" không có trong danh sách của myUnishippers và ShipRite nên code kẹt, agent
+  cũng không chọn được. Nay đổi về loại chung ("Crate"). Lỗi trên web ghi rõ khi agent đã thử và bỏ cuộc.
+- 2026-12-30: không tự thu nhỏ cửa sổ Chrome nữa (user không muốn nó biến mất); cần thì `--minimize`. Log mỗi web ghi số
+  khung hình trực tiếp và quãng đứng hình dài nhất, để tìm nguyên nhân web cuối bị trễ (chưa rõ).

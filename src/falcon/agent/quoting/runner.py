@@ -3,6 +3,7 @@
 import base64
 import logging
 import os
+import time
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -77,7 +78,7 @@ def run_request(
     model: str,
     portals: Sequence[Portal] = PORTALS,
     *,
-    minimize: bool = True,
+    minimize: bool = False,
 ) -> str:
     """Hỏi giá trên mọi web; web lỗi không chặn web khác. Trả chuỗi lỗi (rỗng: đủ cả)."""
     errors = []
@@ -119,7 +120,7 @@ def run_request(
             report("code", f"lỗi {type(exc).__name__}", False)
         finally:
             portal.listener = None
-            page.close()
+            show_live(False)  # tab để mở cho user xem lại, nhưng thôi chiếu
     for message in errors:
         logger.warning("%s %s", request.shipment, message)
     return "; ".join(errors)
@@ -148,17 +149,27 @@ def _stream(  # type: ignore[no-untyped-def]
     Khung hình chỉ đến khi luồng này đang gọi Playwright, đúng lúc trang đang thay đổi.
     """
     on = False
+    # Đo để biết hình trực tiếp có bị trễ không: số khung và quãng đứng hình dài nhất.
+    frames, longest, last = 0, 0.0, 0.0
 
     def switch(value: bool) -> None:
-        nonlocal on
+        nonlocal on, frames, longest, last
+        if value and not on:
+            last = time.monotonic()
         on = value
         if not value:
+            if frames:
+                logger.info(
+                    "%s: %d khung hình, đứng lâu nhất %.1f giây", portal.site, frames, longest
+                )
+                frames, longest = 0, 0.0
             clear_live(data_dir, shipment)  # không để hình web trước đứng lại
 
     try:
         session = context.new_cdp_session(page)
 
         def frame(event) -> None:  # type: ignore[no-untyped-def]
+            nonlocal frames, longest, last
             try:
                 session.send("Page.screencastFrameAck", {"sessionId": event["sessionId"]})
                 if (
@@ -168,6 +179,8 @@ def _stream(  # type: ignore[no-untyped-def]
                     and not page.locator(portal.login_marker).first.is_visible()
                 ):
                     write_live(data_dir, shipment, base64.b64decode(event["data"]))
+                    now = time.monotonic()
+                    frames, longest, last = frames + 1, max(longest, now - last), now
             except Exception as exc:  # noqa: BLE001 - hình chỉ để xem
                 logger.debug("Mất một khung hình: %s", type(exc).__name__)
 

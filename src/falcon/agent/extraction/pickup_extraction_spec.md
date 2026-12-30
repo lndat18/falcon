@@ -326,3 +326,6 @@ bịa. Nhãn sửa từ gợi ý của model nên có thể lạc quan; shipment
   đường, và packing list ghi chiều cao khác số shipper báo sau cùng → email thắng chứng từ, lệch thì báo.
 - PR 2 cũ tách đôi: user muốn thấy kết quả và có nút bấm trên web trước; sửa, xác nhận và eval làm sau.
 - Sau khi xem AE-49053, user chốt thứ tự nguồn: thân thư, chứng từ, chữ ký, rồi mới hỏi. Opus trích trước; khi có nhãn đã xác nhận thì đúc kết cho Haiku.
+
+- 2026-12-30: nút "Xóa pickup" trong khung Pickup (hỏi xác nhận) xóa kết quả trích xuất, giá đã hỏi, yêu cầu đang chờ,
+  ảnh và tiến trình của shipment đó để chạy lại từ đầu (user cần để demo). Email và nhãn giữ nguyên.

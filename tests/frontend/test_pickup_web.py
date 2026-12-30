@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from html.parser import HTMLParser
+from pathlib import Path
 from typing import Any, ClassVar, cast
 
 import pytest
@@ -113,6 +114,10 @@ class FakePickup:
 
     def get(self, code: str) -> PickupRecord | None:
         return FakePickup.record if code.upper() == CODE else None
+
+    def clear(self, code: str) -> None:
+        type(self).record = None
+        type(self).pending = None
 
     def get_request(self, code: str) -> Any:
         return FakePickup.pending if code.upper() == CODE else None
@@ -501,3 +506,16 @@ def test_signature_value_asks_for_confirmation(client: TestClient) -> None:
     html = _fragment(client)
     assert _Dom(html).text.count(note) == 1
     assert re.search(r'<a[^>]*href="#email-20"[^>]*>\s*#3\s*</a>', html)
+
+
+def test_clear_removes_result_and_quote_files(client: TestClient, tmp_path: Path) -> None:
+    _store(_info())
+    shot = tmp_path / "quote_shots" / CODE / "exfreight-1.png"
+    shot.parent.mkdir(parents=True)
+    shot.write_bytes(b"png")
+
+    html = client.post(f"{URL}/clear").text
+
+    assert FakePickup.record is None
+    assert not shot.exists()
+    assert "Chưa trích xuất." in html
