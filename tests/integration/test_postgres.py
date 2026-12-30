@@ -76,7 +76,7 @@ def _count(conn: Connection[DictRow], table: str) -> int:
 
 
 def test_migrate_creates_tables_and_is_rerunnable(conn: Connection[DictRow]) -> None:
-    versions = list(range(1, 16))
+    versions = list(range(1, 19))
     assert pending_migrations(conn) == versions
     assert apply_migrations(conn) == versions
     assert apply_migrations(conn) == []
@@ -101,6 +101,9 @@ def test_migrate_creates_tables_and_is_rerunnable(conn: Connection[DictRow]) -> 
         "email_signatures",
         "pickup_extractions",  # pickup_extraction_spec.md mục 5.1
         "pickup_requests",  # pickup_extraction_spec.md mục 6.1
+        "warehouses",  # warehouses_spec.md
+        "shipment_quotes",
+        "quote_requests",  # quotes_spec.md
     } <= tables
 
 

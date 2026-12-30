@@ -23,6 +23,11 @@
   .pickup-pane { overflow-y: auto; }
   .pickup-body h3 { margin: 1rem 0 .4rem; font-size: 1rem; }
   .pickup-body dl { justify-content: start; }
+  .pickup-body th { position: static; }
+  .pickup-body summary { cursor: pointer; }
+  .pickup-body #quote-form { display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: center; }
+  .pickup-body #quote-form input, .pickup-body #quote-form select { width: auto; font: inherit; padding: .45rem .8rem; border-radius: var(--r-ctl); border: 1px solid var(--line); background: var(--card); color: var(--text); }
+  .pickup-body .quote-shot { display: block; max-width: 100%; height: auto; }
   .pickup-body ul { margin: 0; padding-left: 1.2rem; overflow-wrap: anywhere; }
 </style>{% endblock %}
 {% block body_class %}fill{% endblock %}
@@ -382,16 +387,18 @@
     const status = pickupPanel.querySelector(".pickup-body")?.dataset.status;
     if (status === "pending" || status === "running") pickupTimer = setTimeout(() => loadPickup("GET"), 3000);
   }
-  async function loadPickup(method) {
-    const res = await fetch(pickupPath, { method, cache: "no-store" }).catch(() => null);
+  async function loadPickup(method, form) {
+    const url = form ? form.getAttribute("action") : pickupPath;
+    const body = form ? new URLSearchParams(new FormData(form)) : undefined;
+    const res = await fetch(url, { method, body, cache: "no-store" }).catch(() => null);
     if (res && res.ok) pickupPanel.innerHTML = await res.text();
-    else if (method === "POST") alert("Không gửi được yêu cầu trích xuất. Tải lại trang rồi thử lại.");
+    else if (method === "POST") alert("Không gửi được yêu cầu. Tải lại trang rồi thử lại.");
     watchPickup();
   }
   pickupPanel.addEventListener("submit", (event) => {
     event.preventDefault();
-    document.getElementById("pickup-run").disabled = true;
-    loadPickup("POST");
+    event.target.querySelector("button[type=submit]").disabled = true;
+    loadPickup("POST", event.target);
   });
   watchPickup();
 

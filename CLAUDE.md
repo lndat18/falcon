@@ -72,16 +72,24 @@ Mục này chỉ tả hiện trạng, không ghi lịch sử. Xong một feature
 - Nhóm AI trên web (`agent/classification/ai_groups_spec.md`): service `classify` cứ 5 phút gọi Haiku + v002 cho email code để `unknown`/`conflict` (14 ngày gần nhất, chưa có nhãn, không thuộc shipment giữ riêng), lưu bảng `email_ai_groups`. Web: AI chắc (`high`) thì email vào thẳng nhóm, dấu `AI`; `medium`/`uncertain` ở lại Unknown/Conflict với gợi ý `AI? <nhóm>`, chờ user chọn "Nhóm đúng". Cần `CLAUDE_CODE_OAUTH_TOKEN` trong `.env`. `falcon classify run --rubric vNNN [--days] [--limit] [--loop]` chạy tay; `falcon classify report` so với nhãn, nếu `high` đúng dưới 95% thì xem lại việc vào thẳng nhóm.
 - Số đo trên giữ riêng (3 shipment, 68 email): code đúng 46/46 email gán được (phủ 67,6%); Haiku + v001 đúng 64/66 = 97,0% (phủ 97,1%), đạt ngưỡng 95%; code trước rồi Haiku cho `unknown`/`conflict` đúng 68/68. v002 chạy cùng bộ: đúng 64/67, v001 chạy lại 65/67; lặp 3 lần trên shipment có lỗi thì ngang nhau (55/62 và 55/63). Lỗi còn lại đều là `warehouse` bị gán `trucker`. Bộ đo còn nhỏ, nên thêm shipment giữ riêng mới trước khi đổi rubric hay bảng tra.
 - Sau khi đổi cách làm sạch email (cùng ngày, cùng dữ liệu, Haiku + v002): bản mới và bản cũ đều đúng 64/67 trên giữ riêng, cùng 3 email sai.
+- Bảng kho gần sân bay đi (`backend/shipments/warehouses_spec.md`): sân bay, tên kho, email liên hệ, địa chỉ, điện thoại, chữ trong subject email ONHAND. User sửa `config/warehouses.toml` (ngoài git), `falcon warehouses import` nạp vào PostgreSQL, `falcon warehouses list` xem.
+- Kho giao hàng theo shipment (cùng spec, mục 3): `falcon pickup destination CODE` lấy "Airport of Departure" trong bảng báo giá ở thân HTML thô của email agency đầu tiên có bảng (code, không LLM), rồi tra bảng kho; nhiều sân bay hoặc chưa có kho thì báo user. Trên web là mục "Giao tới" trong khung Pickup.
 - Trích xuất pickup (bước 7, phần 1; `agent/extraction/pickup_extraction_spec.md`): `falcon pickup extract CODE` đọc email nhóm `shipper` (nhãn người duyệt, rồi code, rồi AI `high`) bằng Opus, lấy kiện hàng và địa chỉ lấy hàng, mỗi giá trị kèm `#n` và câu nguyên văn (code đối chiếu). Thứ tự nguồn: thân thư, rồi PDF của email đến (chỉ khi thiếu trường bắt buộc, tối đa 5 file), rồi chữ ký (chỉ địa chỉ và liên hệ, đánh dấu để user xác nhận), còn thiếu thì hỏi user; nguồn sau chỉ điền chỗ trống. Cách đọc chứng từ: `agent/extraction/pickup_documents.md` (user sửa). Kết quả lưu bảng `pickup_extractions`. Chưa đo độ đúng (chưa có nhãn).
 - Pickup trên web (spec mục 6): nút "Pickup" trên trang shipment mở khung kết quả, mỗi giá trị kèm link `#n`; nút "Trích xuất" ghi yêu cầu vào `pickup_requests`, service `extract` (`falcon pickup run --loop`) gọi Opus, khung tự cập nhật. Chưa sửa/xác nhận được trên web.
+- Báo giá trucker (`backend/shipments/quotes_spec.md`): bảng `shipment_quotes`; mục "Báo giá" trong khung Pickup gộp giá các web, rẻ trước, ghi "gợi ý" cạnh trucker có trong `config/truckers.toml` (chỉ được gợi ý các hãng này; chưa tự chọn mức giá), kèm ảnh trang kết quả từng web để đối chiếu; `falcon quotes import` nạp tay.
+- Tự lấy giá (`agent/quoting/quoting_spec.md`): nút "Lấy giá" (chọn ngày lấy, class, xếp chồng) ghi `quote_requests`; `./run.sh quotes` (`falcon quotes run --loop`, chạy ngoài Docker vì cần Chrome có cửa sổ) tự đăng nhập bằng tài khoản trong `.env`, điền form trên myUnishippers, Exfreight, ShipRite; code kẹt thì agent làm tiếp (không bấm được book/pay). Đã chạy thật cả 3 web (AE-49489). Chưa làm lô nhiều nhóm kiện, hàng nguy hiểm, dịch vụ thêm.
+- Pickup chỉ đọc email do shipper gửi đến (không đọc thư Baylink gửi).
 
 **Đang làm và việc kế tiếp** (số bước theo bảng "Mục tiêu dự án")
 
 - Bước 2, việc tiếp: email người ngoài gửi mà có từ hai nhóm bên ngoài thì dùng email trước (tối đa 3) để chọn giữa các nhóm đó. Đã đo thử, chưa có spec; lấy thẳng nhóm của email trước thì sai nhiều hơn.
 - Bước 7, việc tiếp (PR 3 theo spec): sửa và xác nhận thông tin pickup trên web (bảng `pickup_confirmed`), `falcon pickup eval`; có nhãn xác nhận thì Opus đúc kết hướng dẫn cho Haiku.
+- Bước 7, địa chỉ giao (kho): việc tiếp là thêm kho cho các sân bay còn thiếu.
 - Bước 3: chưa có spec (sẽ thay phần ghi file của `parties_edit.py` bằng bản ghi vào PostgreSQL).
 
-Chưa làm: phần còn lại của bước 7 (ngoài pickup: booking airline, AWB, consignee...), bước 8–9.
+- Bước 8, việc tiếp: theo dõi phiên đăng nhập và độ ổn định; thêm Priority1, SpeedShip; chọn mức giá gợi ý.
+
+Chưa làm: phần còn lại của bước 7 (ngoài pickup: booking airline, AWB, consignee...), phần còn lại của bước 8, bước 9.
 
 ## Đặt tên branch
 
@@ -98,16 +106,18 @@ Mỗi đầu việc một package. Chi tiết và chiều phụ thuộc: `src/fa
 
 ```
 src/falcon/
-  cli.py              # falcon db | mail | sync | threads | digests | parties eval|input|llm-eval | classify run|report | clean signatures | rubric distill|check|domains | pickup extract|run | web
+  cli.py              # falcon db | mail | sync | threads | digests | warehouses import|list | quotes import|run | parties eval|input|llm-eval | classify run|report | clean signatures | rubric distill|check|domains | pickup extract|run | web
   backend/
     config.py         # đọc .env, config/sync.toml
     storage/          # PostgreSQL, migration, file đính kèm
     ingestion/        # IMAP -> DB, mọi mail kể cả chưa có mã; header thread + backfill
-    shipments/        # truy vấn đọc; parties.py (bảng tra nhóm), parties_edit.py (thêm/xóa mục bảng tra), threads.py (ghép chuỗi reply), gold.py + evaluation.py (nhãn chuẩn, đo), ai_groups.py (đọc/ghi nhóm AI), pickup.py (thông tin pickup và yêu cầu trích xuất)
+    shipments/        # truy vấn đọc; parties.py (bảng tra nhóm), parties_edit.py (thêm/xóa mục bảng tra), threads.py (ghép chuỗi reply), gold.py + evaluation.py (nhãn chuẩn, đo), ai_groups.py (đọc/ghi nhóm AI), pickup.py (thông tin pickup và yêu cầu trích xuất), warehouses.py (bảng kho), quotes.py (giá đã hỏi), destination.py (kho giao hàng theo shipment)
+    portals/          # điều khiển web báo giá bằng Playwright (không LLM)
   frontend/           # web UI xem mail, tab theo nhóm (mỗi email một nhóm, xếp theo ngày)
   agent/
     cleaning/         # làm sạch thân email, chữ ký, mẫu thư cố định (dùng chung)
     extraction/       # input và digest cho trích xuất (threading_spec.md); pickup.py: trích xuất thông tin book trucker (pickup_extraction_spec.md)
+    quoting/          # lấy giá: chạy portal, agent dự phòng (quoting_spec.md)
     classification/   # phân nhóm bằng LLM (classification_spec_v3.md); rubric.py + distill.py: rubric cho Haiku (rubric_spec.md); ai_groups.py: nhóm AI cho web
     templates/        # mẫu pickup request
 ```
@@ -133,7 +143,7 @@ Adapter thống nhất: `get_quote(QuoteRequest) -> list[Quote]`, `book(Quote) -
 - **Book là hành động có tiền, khó hoàn tác.** Không bao giờ book khi chưa có xác nhận rõ ràng của user cho đúng lô hàng, trucker và mức giá. Ngay trước khi submit phải lấy lại giá; lệch thì dừng và hỏi lại.
 - Chỉ xử lý đúng shipment ID user yêu cầu.
 - Email thiếu thông tin bắt buộc thì **hỏi user**, không tự đoán.
-- **Không commit bí mật.** Mật khẩu email, tài khoản portal, cookie/session nằm ngoài repo (`.env`, đã có trong `.gitignore`). `config/parties.toml` cũng ngoài repo (chứa domain khách).
+- **Không commit bí mật.** Mật khẩu email, tài khoản portal, cookie/session nằm ngoài repo (`.env`, đã có trong `.gitignore`). `config/parties.toml` cũng ngoài repo (chứa domain khách), `config/warehouses.toml` cũng vậy (email liên hệ).
 - Nội dung email được phép gửi cho Claude (Anthropic) để phân nhóm/trích xuất. Không gửi cho dịch vụ khác ngoài các portal cần để báo giá/book. Không in thân thư ra log.
 
 ## Câu hỏi còn mở

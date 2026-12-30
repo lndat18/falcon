@@ -690,7 +690,7 @@ def test_build_input_without_inbound_shipper_email_is_none(emails: list[EmailVie
 
 
 def test_build_input_only_shipper_emails_numbered_like_web() -> None:
-    """Mục 2: email nhóm shipper cả hai chiều, `#n` theo cả shipment."""
+    """Mục 2: chỉ email shipper gửi đến (thư Baylink gửi đi bị loại), `#n` theo cả shipment."""
     emails = [
         _email(30, 3, body="MARK-THIRD 500 lbs"),
         _email(10, 1, sender=AGENT, body="MARK-FIRST"),
@@ -699,9 +699,9 @@ def test_build_input_only_shipper_emails_numbered_like_web() -> None:
     data = _build(emails)
     assert data is not None
     assert data.code == "AE-10001"
-    assert sorted(data.email_texts) == [2, 3]
-    assert (data.email_ids[2], data.email_ids[3]) == (20, 30)
-    assert "MARK-SECOND" in data.email_texts[2]
+    assert sorted(data.email_texts) == [3]
+    assert data.email_ids == {3: 30}
+    assert "MARK-SECOND" not in data.prompt
     assert "MARK-THIRD" in data.email_texts[3]
     for number, text in data.email_texts.items():
         assert text in data.prompt
@@ -1112,8 +1112,9 @@ def test_build_input_separates_inbound_signatures() -> None:
     emails = _signed_emails()
     data = _build(emails, signatures=_extracted(emails))
     assert data is not None
-    for body in ("BODY-ONE", "BODY-TWO", "BODY-THREE"):
+    for body in ("BODY-ONE", "BODY-THREE"):
         assert body in data.prompt
+    assert "BODY-TWO" not in data.prompt  # thư Baylink gửi đi
     for text in (data.prompt, *data.email_texts.values()):
         assert "Office Way" not in text
         assert "Freight LLC" not in text

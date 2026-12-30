@@ -1,11 +1,12 @@
 """Dữ liệu cho khung "Thông tin pickup" (`pickup_extraction_spec.md` mục 6.4)."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel
 
+from falcon.backend.shipments.destination import Destination
 from falcon.backend.shipments.pickup import (
     PackageLine,
     PickupInfo,
@@ -14,6 +15,9 @@ from falcon.backend.shipments.pickup import (
     Sourced,
     total_weight_lb,
 )
+from falcon.backend.shipments.quotes import SiteQuotes
+from falcon.backend.shipments.truckers import is_recommended
+from falcon.frontend.formatting import format_full_datetime
 
 _ADDRESS = (
     ("company", "Công ty"),
@@ -34,6 +38,7 @@ _OPTIONAL = (
     ("stackable", "Xếp chồng"),
     ("transport_note", "Ghi chú vận chuyển"),
 )
+
 _MISSING_LABELS = {
     "packages": "số kiện",
     "dimensions": "kích thước",
@@ -55,6 +60,53 @@ class FieldView(BaseModel):
     filename: str | None = None
     verified: bool = True
     from_signature: bool = False
+    from_email: bool = True  # False: giá trị từ bảng kho, không ghi nguồn
+
+
+class DestinationView(BaseModel):
+    """Mục "Giao tới": sân bay đi và kho."""
+
+    airport: FieldView | None = None
+    warehouses: list[list[FieldView]] = []
+    problem: str = ""
+
+
+class QuoteRow(BaseModel):
+    """Một mức giá trong bảng Báo giá."""
+
+    site: str
+    carrier: str
+    price: str
+    transit_days: int | None = None
+    recommended: bool = False  # hãng trong danh sách được gợi ý
+
+
+class ShotView(BaseModel):
+    """Ảnh trang kết quả của một web."""
+
+    site: str
+    urls: list[str]
+
+
+class QuotesView(BaseModel):
+    """Mục "Báo giá": giá mọi web gộp lại, rẻ trước."""
+
+    rows: list[QuoteRow] = []
+    sources: list[str] = []  # mỗi web một dòng: hỏi lúc nào, ghi chú
+    inputs: list[str] = []  # giá trị đã điền vào form, không lặp
+    shots: list[ShotView] = []
+
+
+class QuoteForm(BaseModel):
+    """Nút "Lấy giá": ba giá trị user chọn, và yêu cầu đang có."""
+
+    missing: list[str] = []  # khác rỗng thì không hỏi giá được
+    ship_date: str = ""  # YYYY-MM-DD
+    stackable: bool | None = None  # None: email không nói, user phải chọn
+    freight_class: str = ""
+    classes: list[str] = []
+    status: Literal["idle", "pending", "running", "failed"] = "idle"
+    error: str = ""
 
 
 class PickupView(BaseModel):
@@ -68,6 +120,9 @@ class PickupView(BaseModel):
     stated_weight: FieldView | None = None
     address: list[FieldView] = []
     others: list[FieldView] = []
+    destination: DestinationView | None = None  # None: không đọc được
+    quotes: QuotesView | None = None  # None: không đọc được
+    quote_form: QuoteForm | None = None  # None: chưa trích pickup hoặc không tra được kho
     missing: list[str] = []
     conflicts: list[str] = []
     skipped_files: list[str] = []
@@ -104,6 +159,61 @@ def build_pickup_view(
     view.model = record.model
     view.extracted_at = record.created_at
     return view
+
+
+def quotes_view(quotes: Sequence[SiteQuotes], recommended: Sequence[str] = ()) -> QuotesView:
+    """Gộp giá của các web, xếp từ rẻ tới đắt."""
+    options = sorted(
+        ((option.price, site.site, option) for site in quotes for option in site.options),
+        key=lambda item: (item[0], item[1], item[2].carrier),
+    )
+    return QuotesView(
+        rows=[
+            QuoteRow(
+                site=site,
+                carrier=option.carrier,
+                price=f"${price:,.2f}",
+                transit_days=option.transit_days,
+                recommended=is_recommended(option.carrier, recommended),
+            )
+            for price, site, option in options
+        ],
+        sources=[
+            f"{q.site}: hỏi lúc {format_full_datetime(q.quoted_at)}, "
+            f"ngày lấy {q.ship_date:%d/%m/%Y}." + (f" {q.note}" if q.note else "")
+            for q in quotes
+        ],
+        inputs=list(dict.fromkeys(q.inputs for q in quotes)),
+    )
+
+
+def destination_view(result: Destination, email_ids: Mapping[int, int]) -> DestinationView:
+    """Ghép mục "Giao tới"; `email_ids` là `#n -> email_id`."""
+    airport = None
+    if result.source_number is not None:
+        airport = FieldView(
+            label="Sân bay đi",
+            value=" / ".join(result.airports),
+            email_id=email_ids[result.source_number],
+            number=result.source_number,
+        )
+    warehouses = [
+        [
+            FieldView(label=label, value=value, from_email=False)
+            for label, value in (
+                ("Kho", w.name),
+                ("Đường", w.street),
+                ("Thành phố", w.city),
+                ("Bang", w.state),
+                ("ZIP", w.zip_code),
+                ("Điện thoại", w.phone),
+                ("Email", ", ".join(w.emails)),
+            )
+            if value
+        ]
+        for w in result.warehouses
+    ]
+    return DestinationView(airport=airport, warehouses=warehouses, problem=result.problem)
 
 
 def _field(

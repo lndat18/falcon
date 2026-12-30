@@ -8,6 +8,7 @@ src/falcon/frontend_old
 src/falcon/backend_old
 
 config/parties.toml
+config/warehouses.toml
 
 # trạng thái pha của develop-cycle (hook)
 .claude/state/
