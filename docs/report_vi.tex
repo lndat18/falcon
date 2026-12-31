@@ -51,10 +51,11 @@
   arr/.style={-{Stealth[length=2mm]}, thick}
 }
 
-\title{\textbf{falcon}\\[4pt]
+\title{\textbf{Falcon}\\[4pt]
 \large Agent hỗ trợ Baylink đi từ email lô hàng đến báo giá trucker\\
 Báo cáo kỹ thuật}
-\author{Bộ phận xuất khẩu hàng không Baylink}
+\author{Victor Le\\[4pt]
+Bộ phận xuất khẩu hàng không Baylink}
 \date{Ngày 30 tháng 12 năm 2026}
 
 \begin{document}
@@ -73,7 +74,7 @@ shipper, đại lý ở nước đến, hãng bay, kho và trucker. Nhân viên 
 thông tin cần cho việc book xe, rồi nhập lại đúng các thông tin đó vào nhiều web của broker để
 so giá.
 
-\textbf{falcon} là công cụ nội bộ làm phần đọc và phần nhập, còn quyết định vẫn thuộc về con
+\textbf{Falcon} là công cụ nội bộ làm phần đọc và phần nhập, còn quyết định vẫn thuộc về con
 người. Nguyên tắc là \emph{code trước, AI sau}: việc gì làm được bằng luật cố định thì làm bằng
 luật cố định, AI chỉ dùng cho phần còn lại, và mỗi bước phải được đo trên đáp án do người duyệt
 rồi mới xây bước tiếp theo.
@@ -175,7 +176,7 @@ AE-49379 & Đọc pickup & Sonnet 5.5 & 6{,}09 & 0{,}019294 \\
 
 \section{Kiến trúc}
 
-falcon viết bằng Python, quản lý bằng \texttt{uv}. PostgreSQL là điểm tích hợp: các thành phần
+Falcon viết bằng Python, quản lý bằng \texttt{uv}. PostgreSQL là điểm tích hợp: các thành phần
 trao đổi dữ liệu qua database, không gọi thẳng vào nhau.
 
 \begin{figure}[ht]

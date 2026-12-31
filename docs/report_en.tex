@@ -51,10 +51,11 @@
   arr/.style={-{Stealth[length=2mm]}, thick}
 }
 
-\title{\textbf{falcon}\\[4pt]
+\title{\textbf{Falcon}\\[4pt]
 \large An agent that helps Baylink turn shipment emails into trucker quotes\\
 Technical report}
-\author{Baylink air freight export operations}
+\author{Victor Le\\[4pt]
+Baylink air freight export operations}
 \date{30 December 2026}
 
 \begin{document}
@@ -73,7 +74,7 @@ thread with the shipper, the destination agent, the airline, a warehouse and a t
 read these threads by hand to find the facts needed to book a truck, then type the same facts
 into several broker websites to compare prices.
 
-\textbf{falcon} is an internal tool that does the reading and the typing, while a person keeps
+\textbf{Falcon} is an internal tool that does the reading and the typing, while a person keeps
 the decisions. The guiding rule is \emph{code first, AI later}: whatever can be done by fixed
 rules is done by fixed rules, AI is used only for the rest, and every step is measured against
 answers checked by a person before the next step is built.
@@ -179,7 +180,7 @@ AE-49379 & Pickup reading & Sonnet 5.5 & 6.09 & 0.019294 \\
 
 \section{Architecture}
 
-falcon is written in Python and managed with \texttt{uv}. PostgreSQL is the integration point:
+Falcon is written in Python and managed with \texttt{uv}. PostgreSQL is the integration point:
 components exchange data through the database rather than calling each other.
 
 \begin{figure}[ht]
